@@ -1,0 +1,66 @@
+{
+  "feature_cols": [
+    "Pclass",
+    "Sex_Encoded",
+    "Age",
+    "SibSp",
+    "Parch",
+    "Fare",
+    "Has_Cabin",
+    "Family_Size",
+    "Is_Alone",
+    "Embarked_Q",
+    "Embarked_S"
+  ],
+  "best_model": "LR",
+  "metrics": {
+    "LR": {
+      "Accuracy": 0.8100558659217877,
+      "Precision": 0.7777777777777778,
+      "Recall": 0.7101449275362319,
+      "F1": 0.7424242424242424,
+      "ROC_AUC": 0.8433465085638998,
+      "time": 0.011195659637451172
+    },
+    "DT": {
+      "Accuracy": 0.776536312849162,
+      "Precision": 0.6986301369863014,
+      "Recall": 0.7391304347826086,
+      "F1": 0.7183098591549296,
+      "ROC_AUC": 0.8146245059288538,
+      "time": 0.003261566162109375
+    }
+  },
+  "params": {
+    "LR": {
+      "penalty": "l2",
+      "C": 1.0,
+      "max_iter": 1000,
+      "random_state": 42
+    },
+    "DT": {
+      "max_depth": 5,
+      "min_samples_split": 5,
+      "min_samples_leaf": 2,
+      "random_state": 42
+    }
+  },
+  "sex_mapping": {
+    "female": 0,
+    "male": 1
+  },
+  "age_median_by_group": {
+    "1_female": 35.0,
+    "1_male": 40.0,
+    "2_female": 28.0,
+    "2_male": 30.0,
+    "3_female": 21.5,
+    "3_male": 25.0
+  },
+  "embarked_mode": "S",
+  "fare_median": 14.4542,
+  "random_state": 42,
+  "test_size": 0.2,
+  "n_train": 712,
+  "n_test": 179
+}
