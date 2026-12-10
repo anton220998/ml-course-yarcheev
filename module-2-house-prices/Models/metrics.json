@@ -1,0 +1,46 @@
+{
+  "dataset": "House Prices - Advanced Regression Techniques",
+  "n_features": 220,
+  "n_train": 1159,
+  "n_test": 290,
+  "models": {
+    "linear_regression": {
+      "rmse_log": 0.1256,
+      "mae_log": 0.0897,
+      "r2_log": 0.8936,
+      "rmse_real": 22786.8297,
+      "train_time_sec": 0.03151297569274902
+    },
+    "ridge": {
+      "alpha": 1.0,
+      "rmse_log": 0.1251,
+      "mae_log": 0.0894,
+      "r2_log": 0.8945,
+      "rmse_real": 22717.0749,
+      "train_time_sec": 0.011486053466796875
+    },
+    "lasso": {
+      "alpha": 0.0005,
+      "rmse_log": 0.1222,
+      "mae_log": 0.0852,
+      "r2_log": 0.8993,
+      "rmse_real": 22008.0194,
+      "train_time_sec": 0.1031651496887207,
+      "n_features_selected": 176,
+      "n_features_dropped": 44
+    },
+    "elasticnet": {
+      "alpha": 0.001,
+      "l1_ratio": 0.5,
+      "rmse_log": 0.1223,
+      "mae_log": 0.0852,
+      "r2_log": 0.8991,
+      "rmse_real": 21982.2842,
+      "train_time_sec": 0.09958338737487793
+    }
+  },
+  "best_model": "Lasso",
+  "target_transform": "np.log1p (inverse: np.expm1)",
+  "random_state": 42,
+  "test_size": 0.2
+}
