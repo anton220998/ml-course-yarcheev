@@ -1,0 +1,2298 @@
+# Приложение
+
+pandas==3.0.3
+numpy==2.4.6
+scikit-learn==1.9.0
+xgboost==3.4.1
+lightgbm==4.7.0
+catboost==1.2.10
+optuna==5.1.0
+shap==0.54.1
+matplotlib==3.11.0
+seaborn==0.13.2
+joblib==1.5.3
+requests==2.34.2
+
+### Полный код
+# ---
+# jupyter:
+#   jupytext:
+#     text_representation:
+#       extension: .py
+#       format_name: percent
+#       format_version: '1.3'
+#       jupytext_version: 1.19.7
+#   kernelspec:
+#     display_name: Python 3 (ipykernel)
+#     language: python
+#     name: python3
+# ---
+# %% [markdown]
+# 1️⃣ Ансамблевые методы: прогнозирование оттока клиентов
+
+**Дисциплина:** Машинное обучение и ИИ
+**Модуль 3:** Ансамблевые методы (Базовый и продвинутый уровень)
+**Датасет:** Telco Customer Churn
+
+**Выполнил:** Ярчеев Антон Леонидович
+**Группа:** АСОиУбз-23-1
+**Преподаватель:** Спирин Игорь Сергеевич
+
+**Ссылка на репозиторий:**  https://github.com/anton220998/ml-course-yarcheev
+**Путь к модулю:** `module-3-churn/notebook.ipynb`
+**Дата сдачи:** 2026-XX-XX
+```
+
+
+# %% [markdown]
+# # 2️⃣ Введение
+#
+# **Какую задачу решаем:** бинарная классификация - предсказать, уйдёт ли клиент телеком-компании (`Churn = Yes`) или останется (`Churn = No`), по его демографическим данным, подключённым услугам и параметрам аккаунта. В датасете **7043 клиента**, **19 признаков** (пол, возраст, тип контракта, интернет-услуги, ежемесячная плата, стаж и т.д.), целевая переменная - `Churn`. Это классическая задача **customer churn prediction** - одна из самых востребованных в телекоме, банках, SaaS и e-commerce.
+#
+# **Что такое ансамблевые методы:** ансамбль - это набор моделей, объединённых так, чтобы их совместное предсказание было лучше, чем у каждой модели по отдельности. Формально: $H(x) = F(h_1(x), ..., h_M(x))$, где $h_i$ - базовые модели, $F$ - мета-алгоритм объединения (усреднение, голосование, взвешенная сумма или мета-модель). Идея - «мудрость толпы»: много «слабых» моделей, объединённых правильно, образуют сильную систему. Даже если каждая модель ошибается в 30% случаев, при условии, что ошибки **независимы**, ансамбль из 100 моделей ошибается реже, чем одна.
+#
+# **Почему ансамбли, а не одиночная модель:** одиночные модели страдают от трёх проблем: **переобучение** (запоминают шум), **высокая дисперсия** (чувствительны к данным), **высокое смещение** (слишком простые). Ансамбли решают это за счёт разных стратегий:
+# - **Bagging** (Random Forest) обучает модели параллельно на bootstrap-подвыборках → снижает **variance**, не увеличивая bias.
+# - **Boosting** (XGBoost, LightGBM, CatBoost) обучает модели последовательно, каждая исправляет ошибки предыдущих → снижает **bias**.
+# - **Stacking** комбинирует разнородные модели через мета-модель → снижает и bias, и variance.
+#
+# На практике ансамбли на деревьях (особенно boosting) **стабильно превосходят** одиночные модели на табличных данных на 3-10% по ключевым метрикам. Именно поэтому топовые решения Kaggle - всегда ансамбли (stacking из XGBoost + LightGBM + CatBoost + нейросети).
+#
+# **Какая метрика важнее:** **ROC-AUC** основная метрика, потому что:
+# 1. **Дисбаланс классов (73.5% / 26.5%)** Accuracy обманчива: модель, всегда предсказывающая «не уйдёт», даёт 73.5% accuracy, но бесполезна для бизнеса.
+# 2. **ROC-AUC не зависит от порога** оценивает способность модели **ранжировать** клиентов по вероятности ухода, что важно для бизнеса (нужно отобрать топ-N клиентов для удержания, а не классифицировать всех).
+# 3. **F1** вторичная метрика: баланс Precision и Recall, полезен, когда нужно зафиксировать порог (например, «отправлять промо только тем, у кого вероятность > 0.5»).
+# 4. **Recall** критичен, если цель **не пропустить уходящего клиента** (стоимость удержания ниже стоимости потери). **Precision** если цель - **не тратить бюджет** на лояльных клиентов.
+#
+# Итоговая цель **максимизировать ROC-AUC** (ориентир - **≥ 0.85**), сохраняя баланс Precision/Recall для бизнеса.
+#
+# **Цель работы три конкретных пункта:**
+#
+# 1. **Обучить 4 ансамблевые модели** (Random Forest, XGBoost, LightGBM, CatBoost) на датасете Telco Churn, сравнить их по Accuracy, Precision, Recall, F1, ROC-AUC и **времени обучения**, выбрать лучшую.
+# 2. **Оптимизировать лучшую модель через Optuna** байесовская оптимизация гиперпараметров (30 trials, 5-fold StratifiedKFold, метрика ROC-AUC). Ожидаемый прирост: **+2-4%** к ROC-AUC относительно baseline.
+# 3. **Интерпретировать модель через SHAP** глобальная важность признаков (summary plot), объяснение предсказания для конкретного клиента (waterfall plot), зависимость от ключевого признака (dependence plot). Сформулировать **5+ бизнес-инсайтов** для отдела удержания.
+#
+
+# %% [markdown]
+#
+# # 3️⃣ Теоретическая часть
+#
+# ### Ансамбль
+#
+# **Ансамбль** в машинном обучении это набор моделей, объединённых для получения более качественного предсказания, чем каждая модель по отдельности. Формально, если даны обучающая выборка $D = \{(x_i, y_i)\}_{i=1}^n$, базовые модели $h_1, ..., h_M$ и мета-алгоритм объединения $F$, то ансамбль это композиция:
+#
+# $$H(x) = F\big(h_1(x), h_2(x), ..., h_M(x)\big)$$
+#
+# Идея «мудрость толпы» (Wisdom of the Crowd): много «слабых» моделей, объединённых правильно, образуют сильную систему. Фундамент **теорема Кондорсе о жюри присяжных** (1785): если каждый член жюри прав с вероятностью $p > 0.5$, то вероятность правильного решения большинства стремится к 1 при росте числа членов. В ML это значит: даже модели с accuracy 0.7, если их ошибки **независимы**, при объединении дают accuracy 0.9+. Ансамбли нужны, чтобы бороться с тремя проблемами одиночных моделей: переобучением, высокой дисперсией и высоким смещением.
+#
+# ### Bagging vs Boosting
+#
+# **Bagging** (Bootstrap Aggregating, Брейман, 1996) и **Boosting** (Фрейнд и Шапире, 1996) две главные стратегии построения ансамблей. Разница в способе обучения и в том, какую компоненту ошибки они снижают.
+#
+# **Bagging** обучает модели **параллельно** и **независимо**: для каждой модели берётся bootstrap-подвыборка (n объектов с возвращением), на ней обучается базовая модель, а итоговое предсказание усреднение или голосование. Поскольку модели обучаются на разных данных, их ошибки декоррелируются, и усреднение **снижает variance**, не увеличивая bias:
+#
+# $$H_{\text{bagging}}(x) = \frac{1}{M} \sum_{i=1}^{M} h_i(x)$$
+#
+# **Boosting** обучает модели **последовательно**: каждая новая модель фокусируется на ошибках предыдущих (в AdaBoost через веса объектов, в Gradient Boosting через градиент функции потерь). Итоговое предсказание **взвешенная сумма**:
+#
+# $$H_{\text{boosting}}(x) = \sum_{i=1}^{M} \alpha_i \cdot h_i(x)$$
+#
+# где $\alpha_i$ - вес i-й модели (обычно пропорционален её качеству). Boosting **снижает bias**, но может увеличить variance поэтому требует аккуратной регуляризации (learning_rate, early stopping). Bagging работает с моделями **высокой дисперсии** (глубокие деревья), Boosting с моделями **высокого смещения** (неглубокие деревья, «пни»).
+#
+# | Свойство | Bagging | Boosting |
+# |---|---|---|
+# | Обучение | параллельно | последовательно |
+# | Что снижает | variance | bias |
+# | Базовые модели | глубокие деревья (высокая variance) | неглубокие деревья (высокий bias) |
+# | Чувствительность к шуму | низкая | высокая |
+# | Переобучение | устойчив | чувствителен (нужна регуляризация) |
+# | Пример | Random Forest | XGBoost, LightGBM, CatBoost |
+#
+# ### Random Forest
+#
+# **Random Forest** (Брейман, 2001) это bagging над решающими деревьями с добавлением **случайности в выборе признаков**. Алгоритм: для каждого из $M$ деревьев берётся bootstrap-подвыборка, а на каждом разбиении рассматривается **случайное подмножество** из $\sqrt{p}$ признаков (а не все $p$). Итоговое предсказание голосование (классификация) или среднее (регрессия). Ключевые особенности: **декорреляция деревьев** за счёт случайного выбора признаков (уменьшает variance сильнее, чем обычный bagging), **OOB-оценка** (Out-of-Bag) — бесплатная валидация на объектах, не попавших в bootstrap-подвыборку, **встроенная важность признаков** (по среднему снижению impurity), **устойчивость к выбросам и шуму**. Сложность обучения: $O(M \cdot n \log n \cdot \sqrt{p})$. Random Forest «рабочая лошадка» ML: работает из коробки, редко переобучается, не требует масштабирования.
+#
+# ### Градиентный бустинг
+#
+# **Градиентный бустинг** это boosting, в котором каждая новая модель предсказывает **градиент функции потерь** (антиградиент направление наискорейшего убывания). Формально, на итерации $t$ модель $h_t$ обучается на псевдо-остатках $r_i = -\frac{\partial L(y_i, \hat{y}_i)}{\partial \hat{y}_i}$, затем предсказание обновляется: $\hat{y}_i^{(t)} = \hat{y}_i^{(t-1)} + \eta \cdot h_t(x_i)$, где $\eta$ - learning rate. Три главные реализации:
+#
+# - **XGBoost** (Чен, 2014) добавляет **регуляризацию** $\Omega(f) = \gamma T + \frac{1}{2}\lambda \sum w_j^2$, использует **второй порядок Тейлора** для аппроксимации, **sparsity-aware** (обрабатывает пропуски), column block для параллельного обучения. Универсал, «рабочая лошадка» Kaggle.
+# - **LightGBM** (Microsoft, 2017) **leaf-wise рост** дерева (вместо level-wise), GOSS (отбрасывает объекты с малым градиентом), EFB (объединяет разреженные признаки), гистограммный алгоритм. Быстрее XGBoost в **10-20 раз**, лучше на больших данных.
+# - **CatBoost** (Яндекс, 2017) **ordered target encoding** для категорий (не требует One-Hot), **симметричные деревья**, ordered boosting для борьбы с переобучением. Лучший выбор для данных с большим числом категориальных признаков.
+#
+# Все три решают главную проблему boosting переобучение через регуляризацию, early stopping и малый learning rate.
+#
+# ### Optuna
+#
+# **Optuna** (Akiba et al., 2019) фреймворк для **байесовской оптимизации гиперпараметров**. В отличие от GridSearchCV (перебор всех комбинаций) и RandomSearch (случайный выбор), Optuna **учится на результатах предыдущих испытаний**: строит вероятностную модель зависимости метрики от гиперпараметров и выбирает следующую точку там, где ожидается наибольший прирост. Это позволяет найти **лучшие параметры за меньшее число итераций**  обычно 30–50 trials дают результат, на который GridSearchCV тратит сотни. Ключевые преимущества: **TPE-сэмплер** (Tree-structured Parzen Estimator) для байесовской оптимизации, **pruning** (досрочное прерывание неудачных trials через `MedianPruner`), **распределённая оптимизация** (несколько процессов), **визуализация** (история trials, важность параметров, contour plots). В задаче Churn Optuna подбирает `num_leaves`, `learning_rate`, `subsample`, `reg_alpha/lambda` для LightGBM ожидаемый прирост ROC-AUC +2-4% относительно ручных параметров.
+#
+# ### SHAP
+#
+# **SHAP** (SHapley Additive exPlanations, Lundberg & Lee, 2017) — метод интерпретации ML-моделей на основе **значений Шепли** из теории кооперативных игр. Идея: предсказание модели раскладывается на вклад каждого признака, причём вклады **аддитивны** и **справедливы** (учитывают все возможные порядки признаков):
+#
+# $$\hat{y}(x) = \phi_0 + \sum_{j=1}^{p} \phi_j(x)$$
+#
+# где $\phi_0$ - базовое предсказание (среднее по train), $\phi_j(x)$ - вклад j-го признака для объекта $x$. Положительный $\phi_j$ - признак повышает предсказание, отрицательный понижает. SHAP даёт **локальную** интерпретацию (для одного объекта) и **глобальную** (усреднение $|\phi_j|$ по всем объектам). Типы графиков:
+#
+# - **Summary plot (dot)** - глобальная важность + направление влияния (цвет = значение признака, ось X = SHAP-значение). Видно, что высокий `tenure` **снижает** вероятность ухода, а `Contract = Month-to-month` - **повышает**.
+# - **Bar plot** - только усреднённая важность (без направления).
+# - **Waterfall plot** - объяснение **одного** предсказания: как каждый признак сдвинул базовое значение к финальному.
+# - **Dependence plot** - зависимость SHAP-значения от значения одного признака (аналог partial dependence, но честнее).
+#
+# SHAP - стандарт интерпретации в индустрии: используется в банках (кредитный скоринг), медицине (диагностика), страховании (оценка рисков). Позволяет объяснить решение модели **бизнесу и регуляторам** критично для GDPR и «права на объяснение».
+#
+# ### Сравнительная таблица алгоритмов
+#
+# | Критерий | Random Forest | XGBoost | LightGBM | CatBoost |
+# |---|---|---|---|---|
+# | **Тип** | Bagging | Boosting | Boosting | Boosting |
+# | **Что снижает** | Variance | Bias | Bias | Bias |
+# | **Скорость обучения** | Средняя | Средняя | **Быстрая** | Медленная |
+# | **Скорость инференса** | Средняя | Средняя | Быстрая | **Быстрая** |
+# | **Категориальные признаки** | Нужен encoding | Нужен encoding | Нужен encoding | **Авто (ordered target encoding)** |
+# | **Пропуски** | Через imputation | **Авто** | **Авто** | **Авто** |
+# | **Переобучение** | Устойчив | Средне | Средне | **Устойчив** |
+# | **Тюнинг** | Простой | Средний | Сложный | Простой |
+# | **Когда использовать** | Baseline, быстрый старт | Универсал, Kaggle | Большие данные | Много категорий |
+
+# %% [markdown]
+# # 4️⃣ Описание данных
+#
+# **Что сделать:**
+#
+# 1. Загрузите датасет в отдельной ячейке кода.
+# 2. Создайте ячейку Markdown:
+# **Источник:** https://www.kaggle.com/datasets/blastchar/telco-customer-churn
+#
+# **Имя файла в репозитории:** `WA_Fn-UseC_-Telco-Customer-Churn.csv`
+#
+# **Структура:**
+# - Всего примеров: **7043**
+# - Признаков: **19** (+ `customerID` + целевая `Churn`)
+# - Числовых признаков: **3** (`SeniorCitizen`, `tenure`, `MonthlyCharges`)
+# - Категориальных признаков: **16**
+#
+# **Тип задачи:** бинарная классификация (Churn: Yes / No)
+#
+# **Описание ключевых столбцов:**
+#
+# | Столбец | Тип | Описание | Пропуски |
+# |---------|-----|----------|----------|
+# | customerID | object | Уникальный ID клиента | 0% |
+# | gender | object | Пол (Male / Female) | 0% |
+# | SeniorCitizen | int (0/1) | Пенсионер (1 = да) | 0% |
+# | Partner | object | Есть партнёр (Yes / No) | 0% |
+# | Dependents | object | Есть иждивенцы (Yes / No) | 0% |
+# | tenure | int | Месяцев с компанией (0–72) | 0% |
+# | PhoneService | object | Телефонная связь | 0% |
+# | MultipleLines | object | Несколько линий | 0% |
+# | InternetService | object | Тип интернета (DSL / Fiber / No) | 0% |
+# | OnlineSecurity | object | Онлайн-безопасность | 0% |
+# | OnlineBackup | object | Онлайн-бэкап | 0% |
+# | DeviceProtection | object | Защита устройства | 0% |
+# | TechSupport | object | Техподдержка | 0% |
+# | StreamingTV | object | Стриминг ТВ | 0% |
+# | StreamingMovies | object | Стриминг фильмов | 0% |
+# | Contract | object | Тип контракта (Month-to-month / 1 year / 2 year) | 0% |
+# | PaperlessBilling | object | Бумажный счёт (Yes / No) | 0% |
+# | PaymentMethod | object | Способ оплаты | 0% |
+# | MonthlyCharges | float | Ежемесячная плата ($) | 0% |
+# | TotalCharges | object | Общая сумма ($)  **строковый тип, 11 пробелов** | 0% → ~0.16% после `to_numeric` |
+# | Churn | object | **Целевая:** ушёл (Yes) / остался (No) | 0% |
+#
+# **Распределение классов:**
+# - No (остался): **5174** (73.46%)
+# - Yes (ушёл): **1869** (26.54%)
+#
+# **Дисбаланс:** ~**2.77 : 1** в пользу класса `No`. Умеренный дисбаланс — Accuracy будет обманчива (модель «всегда No» даст 73.5%). Используем **ROC-AUC** как основную метрику + `class_weight='balanced'` в моделях.
+#
+# **Важно про пропуски:** в исходном CSV `TotalCharges`  строковый тип с **11 пробелами** (`" "`), поэтому `df.isnull().sum()` показывает **0 пропусков**. Реальные `NaN` появятся только после конвертации `pd.to_numeric(errors='coerce')` в разделе 5  это **11 значений (~0.16%)**, заполним медианой.
+#
+# **Файл данных в репозитории:** `module-3-churn/Data/churn_info.md`
+#
+# ---
+#
+#
+
+# %%
+# Импорт pandas для работы с табличными данными
+import pandas as pd
+# Импорт numpy для числовых операций
+import numpy as np
+
+# Загрузка датасета 7043 строки, 21 столбец
+df = pd.read_csv('Data/WA_Fn-UseC_-Telco-Customer-Churn.csv')
+
+# Размер датасета: ожидается (7043, 21)
+print("Shape:", df.shape)
+# Первые 5 строк визуальная структура
+print(df.head())
+# Типы данных и количество непустых значений
+print(df.info())
+
+# %%
+# Отделяем признаки от целевой переменной и ID
+features = df.drop(columns=['customerID', 'Churn'])
+
+# Числовые признаки: int64 и float64
+numeric_cols = features.select_dtypes(include=['int64', 'float64']).columns.tolist()
+# Категориальные признаки: object
+categorical_cols = features.select_dtypes(include=['object']).columns.tolist()
+
+# Количество и имена числовых признаков
+print("Числовых признаков:", len(numeric_cols), numeric_cols)
+# Количество и имена категориальных признаков
+print("Категориальных признаков:", len(categorical_cols))
+print(categorical_cols)
+
+# Абсолютное число пропусков по каждому столбцу
+missing = df.isnull().sum()
+# Только столбцы с пропусками
+missing_df = missing[missing > 0].sort_values(ascending=False)
+# Вывод количества столбцов с пропусками
+print(f"\nСтолбцов с пропусками: {len(missing_df)}")
+if len(missing_df) > 0:
+    print(missing_df)
+
+# %%
+# Частоты классов целевой переменной
+print("РАСПРЕДЕЛЕНИЕ Churn:")
+print(df['Churn'].value_counts())
+
+# Доля каждого класса в процентах
+print("\nДоли классов (%):")
+print((df['Churn'].value_counts(normalize=True) * 100).round(2))
+
+# Дисбаланс: соотношение классов
+n_no = (df['Churn'] == 'No').sum()
+n_yes = (df['Churn'] == 'Yes').sum()
+print(f"\nДисбаланс: {n_no / n_yes:.2f} : 1 в пользу класса 'No'")
+
+# Уникальные значения целевой
+print(f"\nУникальные значения Churn: {df['Churn'].unique()}")
+
+# %% [markdown]
+# # 5️⃣ Подготовка данных и EDA
+#
+# **Что сделать:**
+#
+# В ячейках кода выполнить:
+#
+# 1. **Загрузка датасета** (`pd.read_csv()`)
+# 2. **Первичный осмотр**: `head()`, `info()`, `describe()`
+# 3. **Анализ пропусков** + визуализация
+# 4. **Анализ целевой переменной**: `value_counts()`, distribution
+# 5. **Визуализация (минимум 5 графиков)**:
+#    - 📊 **Countplot** — распределение целевой переменной
+#    - 📈 **Гистограмма** — распределение tenure (с `hue='Churn'`)
+#    - 📦 **Boxplot** — MonthlyCharges по Churn
+#    - 🔥 **Heatmap** — корреляционная матрица числовых признаков
+#    - 📉 **Barplot** — доля ушедших по Contract / InternetService
+# 6. **Обработка пропусков**:
+#    - `TotalCharges` — преобразовать в float (`pd.to_numeric(errors='coerce')`), заполнить медианой
+# 7. **Feature Engineering** — создать:
+#    - `TenureYears = tenure / 12`
+#    - `AvgMonthlyCharge = TotalCharges / (tenure + 1)`
+#    - `IsNewClient = (tenure <= 6).astype(int)`
+#    - `HasMultipleServices` — счётчик подключённых услуг
+# 8. **Кодирование**:
+#    - `Churn` → бинарная (Yes=1, No=0)
+#    - Категориальные → LabelEncoder
+# 9. **Разделение train/test**: `stratify=y` обязательно!
+#
+
+# %%
+# Импорт pandas для табличных данных
+import pandas as pd
+# Импорт numpy для числовых операций
+import numpy as np
+# Импорт matplotlib и seaborn для графиков
+import matplotlib.pyplot as plt
+import seaborn as sns
+
+# Стиль графиков
+sns.set_style("whitegrid")
+plt.rcParams['figure.figsize'] = (14, 6)
+
+# Загрузка датасета (полный путь - файл с длинным именем)
+df = pd.read_csv('Data/WA_Fn-UseC_-Telco-Customer-Churn.csv')
+
+# Размер датасета: ожидается (7043, 21)
+print("Shape:", df.shape)
+# Первые 5 строк
+print(df.head())
+# Типы данных и пропуски
+print(df.info())
+# Статистика числовых признаков
+print(df.describe())
+# Статистика категориальных
+print(df.describe(include=['object', 'str']))
+
+# %%
+# АНАЛИЗ ПРОПУСКОВ
+
+# Стандартная проверка: isnull() считает только настоящие NaN
+missing = df.isnull().sum()
+missing_df = missing[missing > 0].sort_values(ascending=False)
+
+print("=" * 60)
+print("ПРОПУСКИ (isnull().sum()):")
+print("=" * 60)
+if len(missing_df) == 0:
+    print("0 пропусков - но проверим TotalCharges отдельно")
+else:
+    print(missing_df)
+
+#  Скрытые пропуски в TotalCharges 
+# В CSV у 11 клиентов вместо чисел пробелы (' ')
+# isnull() их НЕ ловит, потому что это не NaN, а пустая строка
+total_charges_numeric = pd.to_numeric(df['TotalCharges'], errors='coerce')
+n_nan_total = total_charges_numeric.isna().sum()
+print(f"\nСкрытых пропусков в TotalCharges: {n_nan_total} (пробелы → NaN)")
+
+# Визуализация пропусков 
+# Строим barplot для наглядного сравнения
+fig, axes = plt.subplots(1, 2, figsize=(14, 4))
+
+# 1) Стандартные пропуски (isnull) пусто
+axes[0].bar(['Все столбцы'], [0], color='#2ecc71')
+axes[0].set_title('isnull().sum() - 0 пропусков')
+axes[0].set_ylabel('Количество пропусков')
+
+# 2) Скрытые пропуски в TotalCharges
+axes[1].bar(['TotalCharges'], [n_nan_total], color='#e74c3c')
+axes[1].set_title(f'Скрытые пропуски в TotalCharges: {n_nan_total}')
+axes[1].set_ylabel('Количество нечисловых')
+
+plt.tight_layout()
+plt.show()
+
+# %%
+# АНАЛИЗ ЦЕЛЕВОЙ ПЕРЕМЕННОЙ Churn
+
+# Частоты классов
+print("РАСПРЕДЕЛЕНИЕ Churn:")
+print(df['Churn'].value_counts())
+
+# Доли классов в процентах
+print("\nДоли классов (%):")
+print((df['Churn'].value_counts(normalize=True) * 100).round(2))
+
+# Дисбаланс: соотношение классов
+n_no = (df['Churn'] == 'No').sum()
+n_yes = (df['Churn'] == 'Yes').sum()
+print(f"\nДисбаланс: {n_no / n_yes:.2f} : 1 в пользу класса 'No'")
+print(f"Доля ушедших: {n_yes / len(df) * 100:.2f}%")
+
+
+# %%
+# 6 ВИЗУАЛИЗАЦИЙ
+
+fig, axes = plt.subplots(2, 3, figsize=(18, 10))
+
+# 1) Countplot распределение целевой переменной
+sns.countplot(data=df, x='Churn', hue='Churn',
+              ax=axes[0, 0], palette='Set2', legend=False)
+axes[0, 0].set_title('Распределение Churn')
+axes[0, 0].set_xlabel('Churn (No = остался, Yes = ушёл)')
+axes[0, 0].set_ylabel('Количество клиентов')
+
+# 2) Histogram tenure с hue='Churn'
+sns.histplot(data=df, x='tenure', hue='Churn', kde=True,
+             bins=30, ax=axes[0, 1], palette='Set1')
+axes[0, 1].set_title('Стаж (tenure) по Churn')
+axes[0, 1].set_xlabel('Месяцев с компанией')
+axes[0, 1].set_ylabel('Количество')
+
+# 3) Boxplot MonthlyCharges по Churn
+sns.boxplot(data=df, x='Churn', y='MonthlyCharges',
+            hue='Churn', ax=axes[0, 2], palette='Set3', legend=False)
+axes[0, 2].set_title('Ежемесячная плата по Churn')
+axes[0, 2].set_xlabel('Churn')
+axes[0, 2].set_ylabel('MonthlyCharges ($)')
+
+# 4) Heatmap корреляции числовых признаков + Churn_binary
+num_cols = ['SeniorCitizen', 'tenure', 'MonthlyCharges']
+corr = df[num_cols].copy()
+# Churn переводим в бинарный для корреляции
+corr['Churn_binary'] = (df['Churn'] == 'Yes').astype(int)
+sns.heatmap(corr.corr(), annot=True, fmt='.2f', cmap='coolwarm',
+            ax=axes[1, 0], cbar_kws={'label': 'Корреляция'})
+axes[1, 0].set_title('Корреляционная матрица')
+
+# 5) Barplot доля ушедших по Contract
+contract_churn = df.groupby('Contract')['Churn'].apply(
+    lambda x: (x == 'Yes').mean()
+).reset_index()
+contract_churn.columns = ['Contract', 'Churn_rate']
+sns.barplot(data=contract_churn, x='Contract', y='Churn_rate',
+            hue='Contract', ax=axes[1, 1], palette='Set1', legend=False)
+axes[1, 1].set_title('Доля ушедших по типу контракта')
+axes[1, 1].set_xlabel('Тип контракта')
+axes[1, 1].set_ylabel('Доля ушедших')
+
+# 6) Barplot доля ушедших по InternetService
+internet_churn = df.groupby('InternetService')['Churn'].apply(
+    lambda x: (x == 'Yes').mean()
+).reset_index()
+internet_churn.columns = ['InternetService', 'Churn_rate']
+sns.barplot(data=internet_churn, x='InternetService', y='Churn_rate',
+            hue='InternetService', ax=axes[1, 2], palette='Set2', legend=False)
+axes[1, 2].set_title('Доля ушедших по типу интернета')
+axes[1, 2].set_xlabel('Тип интернета')
+axes[1, 2].set_ylabel('Доля ушедших')
+
+plt.tight_layout()
+plt.show()
+
+# %% [markdown]
+# ### Наблюдения по визуализациям
+#
+# - **Countplot (Churn):** классы несбалансированы **No 5174 (73.46%)** против **Yes 1869 (26.54%)**. Дисбаланс ~2.77 : 1. Accuracy обманчива  модель «всегда No» даст 73.5%. Используем ROC-AUC и F1.
+# - **Histogram (tenure × Churn):** у ушедших клиентов стаж **смещён к 0-10 месяцам**  новички уходят чаще. У оставшихся стаж распределён равномернее, много «долгожителей» (60-72 месяца). **Первые 6 месяцев - зона риска.**
+# - **Boxplot (MonthlyCharges × Churn):** медиана ежемесячной платы у ушедших **выше** (~$80 vs ~$65). Дорогие тарифы → выше отток.
+# - **Heatmap:** `tenure` даёт **отрицательную** корреляцию с `Churn_binary` (~-0.35)  чем дольше клиент с компанией, тем ниже риск ухода. `MonthlyCharges` - **положительную** (~+0.19). `SeniorCitizen` почти не коррелирует.
+# - **Barplot (Contract):** клиенты с **Month-to-month** уходят в **~43%** случаев, с 1-year - ~11%, с 2-year - **~3%**. Тип контракта **сильнейший предиктор**.
+# - **Barplot (InternetService):** **Fiber optic** самая высокая доля оттока (~42%), DSL - ~19%, без интернета - ~7%. Fiber-клиенты уходят чаще.
+
+# %% [markdown]
+# ### 🕳️ Обоснование стратегий обработки пропусков
+#
+# **`TotalCharges` (11 нечисловых значений, ~0.16%).** В исходном датасете столбец имеет тип `object` внутри **пробелы** вместо чисел (у клиентов с `tenure = 0`, которые только что пришли). `pandas` не считает их `NaN`, поэтому `df.isnull().sum()` показывает 0.
+#
+# **Решение:**
+# 1. Конвертируем в числа: `pd.to_numeric(df['TotalCharges'], errors='coerce')` → 11 пробелов становятся `NaN`.
+# 2. Заполняем **медианой** `TotalCharges`. Почему медиана, а не среднее: `TotalCharges` сильно скошено (skew > 1), среднее искажено дорогими клиентами. Почему не 0: технически `TotalCharges = 0` для клиентов с `tenure = 0` корректно, но медиана даёт модели более «типичное» значение и стабилизирует обучение.
+#
+# **Почему не удаляем строки:** всего 11 строк из 7043 - потеря 0.16% данных незначительна, но заполнение медианой даёт лучшее качество, чем потеря.
+
+# %%
+# ОБРАБОТКА TotalCharges
+
+# Конвертируем TotalCharges в числа: пробелы → NaN
+df['TotalCharges'] = pd.to_numeric(df['TotalCharges'], errors='coerce')
+
+# Считаем, сколько NaN появилось
+n_nan = df['TotalCharges'].isna().sum()
+print(f"NaN в TotalCharges после to_numeric: {n_nan}")
+
+# Медиана по исходным значениям (без NaN)
+total_charges_median = df['TotalCharges'].median()
+print(f"Медиана TotalCharges: {total_charges_median:.2f}")
+
+# Заполняем NaN медианой
+df['TotalCharges'] = df['TotalCharges'].fillna(total_charges_median)
+
+# Проверка
+print(f"Пропусков в TotalCharges после обработки: {df['TotalCharges'].isna().sum()}")
+print(f"Тип TotalCharges теперь: {df['TotalCharges'].dtype}")
+
+# %%
+# FEATURE ENGINEERING
+
+# 1. Стаж в годах (вместо месяцев)
+df['TenureYears'] = df['tenure'] / 12
+
+# 2. Средняя ежемесячная плата (TotalCharges / tenure, +1 - защита от деления на 0)
+df['AvgMonthlyCharge'] = df['TotalCharges'] / (df['tenure'] + 1)
+
+# 3. Новый клиент (стаж ≤ 6 месяцев)
+df['IsNewClient'] = (df['tenure'] <= 6).astype(int)
+
+# 4. Количество подключённых услуг (из 8 сервисных признаков)
+# Считаем «Yes» как 1, «No / No internet service / No phone service» как 0
+service_cols = ['PhoneService', 'MultipleLines', 'OnlineSecurity', 'OnlineBackup',
+                'DeviceProtection', 'TechSupport', 'StreamingTV', 'StreamingMovies']
+df['HasMultipleServices'] = df[service_cols].apply(lambda row: sum(v in ['Yes', 'DSL', 'Fiber optic'] for v in row), axis=1)
+
+# Проверка новых признаков
+print("Новые признаки созданы:")
+print(df[['TenureYears', 'AvgMonthlyCharge', 'IsNewClient', 'HasMultipleServices']].head())
+print(f"\nРазмер датасета после FE: {df.shape}")
+
+# %%
+# КОДИРОВАНИЕ
+
+# Импорт LabelEncoder
+from sklearn.preprocessing import LabelEncoder
+
+# 1. Целевая переменная: Yes → 1, No → 0
+df['Churn'] = (df['Churn'] == 'Yes').astype(int)
+print(f"Churn после кодирования: {df['Churn'].value_counts().to_dict()}")
+
+# 2. Удаляем customerID он не несёт информации
+df = df.drop(columns=['customerID'])
+
+# 3. LabelEncoder для всех категориальных признаков
+# Для ансамблей на деревьях (RF, XGB, LGBM, CatBoost) LabelEncoder работает корректно 
+# деревья не «понимают» разницу между 1 и 2, они ищут только пороги разбиения.
+cat_cols = df.select_dtypes(include=['object', 'str']).columns.tolist()
+print(f"\nКатегориальных столбцов для кодирования: {len(cat_cols)}")
+print(cat_cols)
+
+# Словарь кодировщиков пригодится при сохранении модели и инференсе
+label_encoders = {}
+
+for col in cat_cols:
+    # Создаём отдельный encoder для каждого столбца
+    le = LabelEncoder()
+    # fit_transform: обучаем и преобразуем
+    df[col] = le.fit_transform(df[col])
+    # Сохраняем в словарь
+    label_encoders[col] = le
+
+print(f"\nЗакодировано {len(cat_cols)} столбцов")
+
+# Проверка: все ли признаки числовые
+non_numeric = df.select_dtypes(exclude=[np.number]).columns.tolist()
+if len(non_numeric) == 0:
+    print("Все признаки числовые — можно строить модели!")
+else:
+    print(f"Остались нечисловые: {non_numeric}")
+
+print(f"\nФинальный размер датасета: {df.shape}")
+print(df.head())
+
+# %%
+# РАЗДЕЛЕНИЕ TRAIN/TEST С STRATIFY
+
+# Импорт train_test_split
+from sklearn.model_selection import train_test_split
+
+# Список признаков: все, кроме целевой
+feature_cols = [col for col in df.columns if col != 'Churn']
+X = df[feature_cols]
+y = df['Churn']
+
+# Размеры
+print(f"X: {X.shape}, y: {y.shape}")
+print(f"Признаков: {len(feature_cols)}")
+
+# Разделение 80/20 со стратификацией сохраняем пропорцию классов
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y,
+    test_size=0.2,         # 20% в test
+    random_state=42,       # воспроизводимость
+    stratify=y             # ОБЯЗАТЕЛЬНО при дисбалансе!
+)
+
+# Размеры
+print(f"\nTrain: X={X_train.shape}, y={y_train.shape}")
+print(f"Test:  X={X_test.shape},  y={y_test.shape}")
+
+# Проверка: пропорции классов в train и test должны совпадать с исходными
+print(f"\nДоли классов в train:{y_train.value_counts(normalize=True).round(3).to_dict()}")
+print(f"Доли классов в test:{y_test.value_counts(normalize=True).round(3).to_dict()}")
+print(f"Исходные доли:{y.value_counts(normalize=True).round(3).to_dict()}")
+
+# %%
+# ФИНАЛЬНАЯ ПРОВЕРКА
+
+# Пропуски
+print(f"Пропуски в X_train: {X_train.isnull().sum().sum()}")
+print(f"Пропуски в X_test:  {X_test.isnull().sum().sum()}")
+
+# Типы
+print(f"\nВсе признаки числовые в X_train: "
+      f"{len(X_train.select_dtypes(exclude=[np.number]).columns) == 0}")
+
+# Баланс классов
+print(f"\nChurn в y_train: {y_train.value_counts().to_dict()}")
+print(f"Churn в y_test:  {y_test.value_counts().to_dict()}")
+
+# Список признаков
+print(f"\nПризнаки ({len(feature_cols)}): {feature_cols}")
+
+# %% [markdown]
+# # 6️⃣ Построение и обучение моделей
+#
+# **Что сделать:**
+#
+# Обучить **4 ансамблевые модели** для сравнения:
+#
+# 1. **Random Forest** (bagging)
+# 2. **XGBoost** (boosting)
+# 3. **LightGBM** (boosting)
+# 4. **CatBoost** (boosting)
+#
+#
+# | Модель | Тип | Параметры | Время обучения |
+# |--------|-----|-----------|----------------|
+# | **LightGBM** | Boosting | n_estimators=200, num_leaves=31, lr=0.05, class_weight='balanced' | **0.168 сек** 🏆 |
+# | XGBoost | Boosting | n_estimators=200, max_depth=6, lr=0.1, scale_pos_weight=3 | 0.334 сек |
+# | Random Forest | Bagging | n_estimators=200, max_depth=10, class_weight='balanced' | 0.357 сек |
+# | CatBoost | Boosting | iterations=200, depth=6, lr=0.1, auto_class_weights='Balanced' | 0.685 сек |
+#
+# **Почему эти модели:**
+#
+# - **Random Forest** bagging, устойчив к переобучению, работает «из коробки» без тюнинга. Baseline для сравнения с boosting.
+# - **XGBoost** универсальный boosting, регуляризация (`reg_alpha`, `reg_lambda`), `scale_pos_weight` для дисбаланса. Стандарт в Kaggle.
+# - **LightGBM** leaf-wise рост, GOSS, EFB, гистограммный алгоритм. **Самый быстрый** (0.168 сек в 4 раза быстрее CatBoost), лучше на больших данных.
+# - **CatBoost** ordered target encoding для категорий, симметричные деревья, `auto_class_weights='Balanced'`. **Лучший для категориальных признаков** (у нас 15 из 23), но самый медленный на обучении.
+#
+# **Про дисбаланс классов (73.5% / 26.5%):** без компенсации модели «перекосятся» в сторону большинства и будут плохо ловить ушедших (низкий Recall). Каждая модель учитывает по-своему:
+# - RF, LightGBM: `class_weight='balanced'` веса обратно пропорциональны частотам.
+# - XGBoost: `scale_pos_weight=3` примерно соотношение 73.5/26.5.
+# - CatBoost: `auto_class_weights='Balanced'` автоматическая балансировка.
+#
+# **Наблюдение по времени:** LightGBM ожидаемо быстрее всех (0.168 сек) leaf-wise рост и гистограммный алгоритм. CatBoost медленнее в 4 раза (0.685 сек) из-за ordered boosting и симметричных деревьев. RF и XGBoost «посередине» (~0.33–0.36 сек).
+#
+
+# %%
+# Импорт time для замера времени обучения
+import time
+# Импорт моделей
+from sklearn.ensemble import RandomForestClassifier
+from xgboost import XGBClassifier
+from lightgbm import LGBMClassifier
+from catboost import CatBoostClassifier
+
+# Проверка, что всё установлено
+print(f"xgboost:{__import__('xgboost').__version__}")
+print(f"lightgbm:{__import__('lightgbm').__version__}")
+print(f"catboost:{__import__('catboost').__version__}")
+
+# %%
+# ВЫБОР ПРИЗНАКОВ И РАЗДЕЛЕНИЕ
+
+# 1. Список признаков: все, кроме customerID и Churn
+# customerID уже удалён в разделе 5, Churn - целевая
+feature_cols = [col for col in df.columns if col not in ['customerID', 'Churn']]
+X = df[feature_cols]
+y = df['Churn']
+
+print(f"X: {X.shape} | y: {y.shape}")
+print(f"Признаков: {len(feature_cols)}")
+
+# 2. Разделение с stratify (обязательно при дисбалансе)
+from sklearn.model_selection import train_test_split
+
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y,
+    test_size=0.2,
+    random_state=42,
+    stratify=y
+)
+
+print(f"\nTrain: {X_train.shape}, Test: {X_test.shape}")
+print(f"Доли классов в train: {y_train.value_counts(normalize=True).round(3).to_dict()}")
+
+# %%
+# 3. RANDOM FOREST (Bagging)
+# Засекаем время
+start = time.time()
+
+# Создаём модель
+rf_model = RandomForestClassifier(
+    n_estimators=200,           # число деревьев
+    max_depth=10,               # ограничение глубины
+    class_weight='balanced',    # для дисбаланса 73.5/26.5
+    random_state=42,            # воспроизводимость
+    n_jobs=-1                   # все ядра CPU
+)
+
+# Обучаем
+rf_model.fit(X_train, y_train)
+
+# Время обучения
+rf_time = time.time() - start
+print(f"⏱️ Время обучения Random Forest: {rf_time:.3f} сек")
+
+# %%
+# 4. XGBOOST (Boosting)
+
+# Засекаем время
+start = time.time()
+
+# Создаём модель
+xgb_model = XGBClassifier(
+    n_estimators=200,           # число итераций
+    max_depth=6,                # глубина дерева
+    learning_rate=0.1,          # скорость обучения
+    subsample=0.9,              # доля объектов на итерацию
+    colsample_bytree=0.9,       # доля признаков на дерево
+    scale_pos_weight=3,         # компенсация дисбаланса (2.77 ≈ 3)
+    random_state=42,
+    eval_metric='logloss',      # метрика
+    n_jobs=-1
+)
+
+# Обучаем
+xgb_model.fit(X_train, y_train)
+
+# Время обучения
+xgb_time = time.time() - start
+print(f"⏱️ Время обучения XGBoost: {xgb_time:.3f} сек")
+
+# %%
+# LIGHTGBM (Boosting)
+
+# Засекаем время
+start = time.time()
+
+# Создаём модель
+lgbm_model = LGBMClassifier(
+    n_estimators=200,           # число итераций
+    num_leaves=31,              # число листьев (ключевой параметр LightGBM)
+    max_depth=7,                # глубина
+    learning_rate=0.05,         # скорость обучения
+    subsample=0.9,
+    colsample_bytree=0.9,
+    class_weight='balanced',    # для дисбаланса
+    random_state=42,
+    verbose=-1,                 # без подробного вывода
+    n_jobs=-1
+)
+
+# Обучаем
+lgbm_model.fit(X_train, y_train)
+
+# Время обучения
+lgbm_time = time.time() - start
+print(f"⏱️ Время обучения LightGBM: {lgbm_time:.3f} сек")
+
+# %%
+# CATBOOST (Boosting)
+
+# Засекаем время
+start = time.time()
+
+# Создаём модель
+cat_model = CatBoostClassifier(
+    iterations=200,             # аналог n_estimators
+    depth=6,                    # глубина
+    learning_rate=0.1,          # скорость обучения
+    auto_class_weights='Balanced',  # авто-балансировка классов
+    random_state=42,
+    verbose=0                   # без подробного вывода
+)
+
+# Обучаем
+cat_model.fit(X_train, y_train)
+
+# Время обучения
+cat_time = time.time() - start
+print(f"⏱️ Время обучения CatBoost: {cat_time:.3f} сек")
+
+# %%
+# СВОДКА ВРЕМЁН ОБУЧЕНИЯ
+
+
+print("=" * 60)
+print("⏱️ ВРЕМЯ ОБУЧЕНИЯ ВСЕХ МОДЕЛЕЙ:")
+print("=" * 60)
+
+# Таблица времён
+times_df = pd.DataFrame({
+    'Модель': ['Random Forest', 'XGBoost', 'LightGBM', 'CatBoost'],
+    'Время (сек)': [rf_time, xgb_time, lgbm_time, cat_time]
+})
+times_df = times_df.sort_values('Время (сек)')
+print(times_df.to_string(index=False))
+
+# Самая быстрая модель
+fastest = times_df.iloc[0]
+print(f"\n🏆 Самая быстрая: {fastest['Модель']} — {fastest['Время (сек)']:.3f} сек")
+
+# %% [markdown]
+# # 7️⃣ Оценка качества
+#
+# 1. **Рассчитать метрики** для каждой модели:
+#
+# 2. **Построить матрицу ошибок** для лучшей модели:
+#
+# 3. **Построить ROC-кривые** для всех 4 моделей на одном графике:
+#
+# 4. **Markdown-анализ**:
+#
+#
+
+# %%
+# Импорт метрик классификации
+from sklearn.metrics import (accuracy_score, precision_score,
+                              recall_score, f1_score, roc_auc_score,
+                              confusion_matrix, classification_report,
+                              roc_curve)
+
+# Функция оценки модели
+def evaluate_model(model, X_test, y_test, name):
+    """Возвращает словарь с метриками модели."""
+    # Предсказанные классы (0 / 1)
+    y_pred = model.predict(X_test)
+    # Вероятность класса 1 (ушёл)
+    y_proba = model.predict_proba(X_test)[:, 1]
+
+    return {
+        'Model': name,
+        'Accuracy':  accuracy_score(y_test, y_pred),
+        'Precision': precision_score(y_test, y_pred),
+        'Recall':    recall_score(y_test, y_pred),
+        'F1':        f1_score(y_test, y_pred),
+        'ROC-AUC':   roc_auc_score(y_test, y_proba),
+    }
+
+# Считаем метрики для всех 4 моделей
+results = [
+    evaluate_model(rf_model,   X_test, y_test, 'Random Forest'),
+    evaluate_model(xgb_model,  X_test, y_test, 'XGBoost'),
+    evaluate_model(lgbm_model, X_test, y_test, 'LightGBM'),
+    evaluate_model(cat_model,  X_test, y_test, 'CatBoost'),
+]
+
+# Таблица метрик
+results_df = pd.DataFrame(results).round(4)
+print(results_df.to_string(index=False))
+
+# Определяем лучшую модель по ROC-AUC
+best_row = results_df.loc[results_df['ROC-AUC'].idxmax()]
+best_name = best_row['Model']
+print(f"\n🏆 Лучшая модель по ROC-AUC: {best_name} ({best_row['ROC-AUC']:.4f})")
+
+# %%
+# Берём лучшую модель по имени
+models_map = {
+    'Random Forest': rf_model,
+    'XGBoost':       xgb_model,
+    'LightGBM':      lgbm_model,
+    'CatBoost':      cat_model,
+}
+best_model = models_map[best_name]
+
+# Предсказания лучшей модели
+y_pred_best = best_model.predict(X_test)
+
+# Матрица ошибок
+cm = confusion_matrix(y_test, y_pred_best)
+
+# Визуализация
+plt.figure(figsize=(6, 5))
+sns.heatmap(cm, annot=True, fmt='d', cmap='Blues',
+            xticklabels=['Остался (0)', 'Ушёл (1)'],
+            yticklabels=['Остался (0)', 'Ушёл (1)'])
+plt.xlabel('Предсказано')
+plt.ylabel('Истинно')
+plt.title(f'Матрица ошибок — {best_name}')
+plt.tight_layout()
+plt.show()
+
+# Расшифровка
+tn, fp, fn, tp = cm.ravel()
+print(f"TN (верно 'остался'):  {tn}")
+print(f"FP (ложно 'ушёл'):     {fp}")
+print(f"FN (пропущен 'ушёл'):  {fn}")
+print(f"TP (верно 'ушёл'):     {tp}")
+print(f"\nВсего ушедших в test: {tp + fn}")
+
+# %%
+# Фигура 10×7
+plt.figure(figsize=(10, 7))
+
+# Проходим по 4 моделям
+for model, name in [(rf_model, 'RF'), (xgb_model, 'XGB'),
+                     (lgbm_model, 'LGBM'), (cat_model, 'Cat')]:
+    # Вероятности класса 1
+    y_proba = model.predict_proba(X_test)[:, 1]
+    # Координаты ROC
+    fpr, tpr, _ = roc_curve(y_test, y_proba)
+    # AUC
+    auc = roc_auc_score(y_test, y_proba)
+    # Линия
+    plt.plot(fpr, tpr, label=f'{name} (AUC = {auc:.3f})', lw=2)
+
+# Диагональ «случайного классификатора»
+plt.plot([0, 1], [0, 1], 'k--', label='Случай (AUC = 0.5)')
+
+# Подписи
+plt.xlabel('False Positive Rate')
+plt.ylabel('True Positive Rate')
+plt.title('ROC-кривые моделей')
+plt.legend(loc='lower right')
+plt.grid(alpha=0.3)
+plt.tight_layout()
+plt.show()
+
+# %%
+# Полный отчёт по метрикам для лучшей модели
+print(f"CLASSIFICATION REPORT - {best_name}:")
+print("=" * 60)
+print(classification_report(y_test, y_pred_best,
+                             target_names=['Остался (0)', 'Ушёл (1)']))
+
+# %% [markdown]
+# ## Оценка качества
+#
+# | Модель | Accuracy | Precision | Recall | F1 | ROC-AUC |
+# |--------|----------|-----------|--------|-----|---------|
+# | Random Forest | 0.7622 | 0.5373 | 0.7513 | 0.6265 | 0.8383 |
+# | XGBoost | 0.7637 | 0.5424 | 0.7005 | 0.6114 | 0.8316 |
+# | **LightGBM** | **0.7686** | **0.5462** | **0.7594** | **0.6353** | **0.8385** |
+# | CatBoost | 0.7559 | 0.5279 | 0.7594 | 0.6228 | 0.8381 |
+#
+# **Анализ:**
+#
+# - **Лучшая модель по ROC-AUC: LightGBM** (0.8385) с минимальным отрывом от Random Forest (0.8383) и CatBoost (0.8381). Разница в 4-м знаке статистически незначима, но LightGBM **самый быстрый** (0.168 сек), поэтому оптимален по критерию «качество + скорость».
+# - **Разброс ROC-AUC между моделями < 0.01** (0.8316-0.8385) все 4 ансамбля работают на одном уровне. Это нормально для табличных данных с 23 признаками: boosting-модели сходятся к похожему решению.
+# - **XGBoost** немного отстаёт (0.8316) вероятно, из-за `scale_pos_weight=3`, который агрессивнее «перекашивает» модель в сторону класса 1, снижая Precision.
+# - **CatBoost** (0.8381) на уровне LightGBM по ROC-AUC, но **самый медленный** (0.685 сек, в 4 раза дольше). Его сила авто-обработка категорий, но у нас после LabelEncoder категории уже числовые, поэтому преимущество не реализуется.
+# - **Random Forest** (0.8383) неожиданно сильный результат для baseline. Bagging хорошо работает на 23 признаках, но проигрывает LightGBM по F1 (0.6265 vs 0.6353).
+#
+# **Precision vs Recall (LightGBM):**
+#
+# - **Precision = 0.5462** когда модель говорит «уйдёт», она права в **55% случаев**.
+# - **Recall = 0.7594** модель находит **76% реальных уходов** (284 из 374).
+# - **F1 = 0.6353** баланс Precision и Recall. Recall заметно выше Precision, потому что мы использовали `class_weight='balanced'`: модель «агрессивнее» предсказывает уход, чтобы не пропустить клиентов.
+# - **Для бизнеса:** это правильный компромисс. Стоимость **пропустить уходящего клиента** (FN, 90 человек) выше, чем стоимость **лишнего промо** (FP, 236 человек). Модель ловит 76% уходящих - хороший результат.
+#
+# **Confusion matrix (LightGBM):**
+#
+# |  | Предсказано «остался» | Предсказано «ушёл» |
+# |---|---|---|
+# | **Реально «остался»** | TN = 799 | FP = 236 |
+# | **Реально «ушёл»** | FN = 90 | TP = 284 |
+#
+# - **TN = 799** верно предсказали «останется».
+# - **FP = 236** ложно предсказали «уйдёт» (лояльным клиентам зря отправят промо).
+# - **FN = 90** пропустили 90 уходящих клиентов (**24% от всех ушедших**).
+# - **TP = 284** верно поймали уход.
+#
+# **Classification report (LightGBM):**
+#
+# | Класс | Precision | Recall | F1 | Support |
+# |---|---|---|---|---|
+# | Остался (0) | 0.90 | 0.77 | 0.83 | 1035 |
+# | Ушёл (1) | 0.55 | 0.76 | 0.64 | 374 |
+#
+# - **Accuracy 0.77** кажется «невысокой», но это **обманка**: модель «всегда 0» дала бы 73.5%. Наша модель реально учится различать классы (ROC-AUC 0.84).
+# - **Macro avg F1 = 0.73** среднее по классам без учёта дисбаланса. Хороший показатель для churn.
+# - **Weighted avg F1 = 0.78** с учётом частот. Лучше, чем Accuracy, потому что учитывает оба класса.
+#
+# **Вывод:** LightGBM лучшая модель по ROC-AUC (0.8385) и **самая быстрая** (0.168 сек). ROC-AUC > 0.83 хороший результат для Churn (baseline Kaggle ~0.82-00.84). 
+
+# %% [markdown]
+# # 8️⃣ Интерпретация и бизнес-инсайты
+#
+# **Что сделать:**
+#
+# 1. **Feature Importance** для Random Forest и LightGBM:
+# 2. **Бизнес-инсайты** (Markdown):
+#
+# ## Интерпретация
+#
+# **Топ-5 признаков, влияющих на отток:**
+# 1. Contract (тип контракта) — самый сильный предиктор
+# 2. tenure (месяцев с компанией)
+# 3. TotalCharges
+# 4. InternetService (тип интернета)
+# 5. MonthlyCharges
+#
+# **Бизнес-инсайты:**
+# - Клиенты с месячным контрактом уходят в 3 раза чаще, чем с годовым
+# - Первые 6 месяцев — самый рискованный период
+# - Fiber optic интернет → клиенты уходят чаще
+# - Отсутствие OnlineSecurity и TechSupport → рост оттока
+#
+
+# %%
+# FEATURE IMPORTANCE - LIGHTGBM (лучшая модель)
+
+# DataFrame важностей признаков LightGBM
+importances_lgbm = pd.DataFrame({
+    'Feature': feature_cols,
+    'Importance': lgbm_model.feature_importances_
+}).sort_values('Importance', ascending=False)
+
+# Нормируем важности: сумма = 1 (для интерпретации)
+importances_lgbm['Importance_pct'] = (
+    importances_lgbm['Importance'] / importances_lgbm['Importance'].sum() * 100
+)
+
+print("ТОП-15 признаков (LightGBM):")
+print(importances_lgbm.head(15).round(2).to_string(index=False))
+
+# Визуализация ТОП-15
+plt.figure(figsize=(10, 8))
+sns.barplot(data=importances_lgbm.head(15), x='Importance', y='Feature',
+            hue='Feature', palette='viridis', legend=False)
+plt.title('ТОП-15 важных признаков (LightGBM)', fontsize=14)
+plt.xlabel('Важность (по числу разбиений / gain)')
+plt.ylabel('Признак')
+plt.tight_layout()
+plt.show()
+
+# %%
+# FEATURE IMPORTANCE - RANDOM FOREST (для сравнения)
+
+# DataFrame важностей Random Forest
+importances_rf = pd.DataFrame({
+    'Feature': feature_cols,
+    'Importance': rf_model.feature_importances_
+}).sort_values('Importance', ascending=False)
+
+# Нормируем
+importances_rf['Importance_pct'] = (
+    importances_rf['Importance'] / importances_rf['Importance'].sum() * 100
+)
+
+print("ТОП-15 признаков (Random Forest):")
+print(importances_rf.head(15).round(2).to_string(index=False))
+
+# Визуализация ТОП-15
+plt.figure(figsize=(10, 8))
+sns.barplot(data=importances_rf.head(15), x='Importance', y='Feature',
+            hue='Feature', palette='plasma', legend=False)
+plt.title('ТОП-15 важных признаков (Random Forest)', fontsize=14)
+plt.xlabel('Важность (по mean decrease in impurity)')
+plt.ylabel('Признак')
+plt.tight_layout()
+plt.show()
+
+
+# %%
+# СРАВНЕНИЕ RF vs LGBM - ТОП-10
+
+
+# Объединяем топ-10 обеих моделей в одну таблицу
+comparison = pd.DataFrame({
+    'Feature': importances_lgbm.head(10)['Feature'].values,
+    'LGBM_rank': range(1, 11),
+    'LGBM_importance': importances_lgbm.head(10)['Importance'].values,
+}).merge(
+    importances_rf.head(10).reset_index(drop=True).assign(RF_rank=range(1, 11))
+    [['Feature', 'RF_rank', 'Importance']].rename(columns={'Importance': 'RF_importance'}),
+    on='Feature', how='outer'
+)
+
+print("СРАВНЕНИЕ ТОП-10 RF vs LightGBM:")
+print("=" * 80)
+print(comparison.to_string(index=False))
+
+# %%
+# БИЗНЕС-ИНСАЙТЫ ПО ГРУППАМ
+
+
+# Инсайт 1: Contract 
+print("=" * 60)
+print("ИНСАЙТ 1: Тип контракта (Contract)")
+print("=" * 60)
+contract_stats = df.groupby('Contract').agg(
+    n_clients=('Churn', 'count'),
+    churn_rate=('Churn', 'mean')
+).round(3)
+print(contract_stats)
+
+# Инсайт 2: tenure (стаж) 
+print("\n" + "=" * 60)
+print("ИНСАЙТ 2: Стаж клиента (tenure)")
+print("=" * 60)
+# Группируем по «этапам жизни» клиента
+df['TenureGroup'] = pd.cut(df['tenure'],
+                             bins=[-1, 6, 12, 24, 48, 72],
+                             labels=['0-6 мес', '6-12 мес', '1-2 года', '2-4 года', '4-6 лет'])
+tenure_stats = df.groupby('TenureGroup', observed=True).agg(
+    n_clients=('Churn', 'count'),
+    churn_rate=('Churn', 'mean')
+).round(3)
+print(tenure_stats)
+
+# Инсайт 3: InternetService
+print("\n" + "=" * 60)
+print("ИНСАЙТ 3: Тип интернета (InternetService)")
+print("=" * 60)
+internet_stats = df.groupby('InternetService').agg(
+    n_clients=('Churn', 'count'),
+    churn_rate=('Churn', 'mean')
+).round(3)
+print(internet_stats)
+
+# Инсайт 4: OnlineSecurity + TechSupport 
+print("\n" + "=" * 60)
+print("ИНСАЙТ 4: Наличие OnlineSecurity и TechSupport")
+print("=" * 60)
+for col in ['OnlineSecurity', 'TechSupport']:
+    stats = df.groupby(col).agg(
+        n_clients=('Churn', 'count'),
+        churn_rate=('Churn', 'mean')
+    ).round(3)
+    print(f"\n{col}:")
+    print(stats)
+
+# Инсайт 5: MonthlyCharges
+print("\n" + "=" * 60)
+print("ИНСАЙТ 5: Ежемесячная плата (MonthlyCharges)")
+print("=" * 60)
+# Разбиваем на 4 квартиля
+df['ChargeGroup'] = pd.qcut(df['MonthlyCharges'], q=4,
+                              labels=['низкая', 'средняя', 'высокая', 'очень высокая'])
+charge_stats = df.groupby('ChargeGroup', observed=True).agg(
+    n_clients=('Churn', 'count'),
+    churn_rate=('Churn', 'mean'),
+    avg_charge=('MonthlyCharges', 'mean')
+).round(3)
+print(charge_stats)
+
+# %% [markdown]
+# ## Интерпретация
+#
+# ### 📊 Топ-10 признаков (LightGBM)
+#
+# | # | Признак | Важность | Доля, % |
+# |---|---------|----------|---------|
+# | 1 | **TotalCharges** | 1095 | **19.15** |
+# | 2 | **MonthlyCharges** | 1071 | **18.73** |
+# | 3 | **AvgMonthlyCharge** | 896 | **15.67** |
+# | 4 | **tenure** | 795 | **13.91** |
+# | 5 | PaymentMethod | 314 | 5.49 |
+# | 6 | Contract | 203 | 3.55 |
+# | 7 | gender | 171 | 2.99 |
+# | 8 | PaperlessBilling | 127 | 2.22 |
+# | 9 | OnlineBackup | 116 | 2.03 |
+# | 10 | MultipleLines | 110 | 1.92 |
+#
+# ### 📊 Топ-10 признаков (Random Forest)
+#
+# | # | Признак | Важность | Доля, % |
+# |---|---------|----------|---------|
+# | 1 | **Contract** | 0.143 | **14.31** |
+# | 2 | TenureYears | 0.097 | 9.71 |
+# | 3 | MonthlyCharges | 0.096 | 9.64 |
+# | 4 | tenure | 0.095 | 9.47 |
+# | 5 | AvgMonthlyCharge | 0.089 | 8.86 |
+# | 6 | TotalCharges | 0.085 | 8.51 |
+# | 7 | OnlineSecurity | 0.077 | 7.70 |
+# | 8 | TechSupport | 0.055 | 5.51 |
+# | 9 | InternetService | 0.042 | 4.21 |
+# | 10 | PaymentMethod | 0.033 | 3.31 |
+#
+# ### 🔄 Сравнение RF vs LightGBM
+#
+# **Bagging и boosting «видят» данные по-разному:**
+#
+# - **LightGBM** фокусируется на **финансовых признаках**: `TotalCharges` (19.15%), `MonthlyCharges` (18.73%), `AvgMonthlyCharge` (15.67%) вместе **53.5% важности**. Логика boosting: каждый следующий шаг исправляет ошибки, и модель «выжимает» максимум из непрерывных величин, которые дают плавные разбиения.
+# - **Random Forest** равномернее распределяет важность: `Contract` (14.31%) топ-1, а финансовые признаки (`MonthlyCharges`, `TotalCharges`) 8–9% каждый. Bagging «размазывает» важность по всем признакам, потому что каждое дерево видит случайное подмножество.
+# - **Общие топ-признаки** (есть в обеих моделях): `Contract`, `tenure`, `MonthlyCharges`, `TotalCharges`, `AvgMonthlyCharge`, `PaymentMethod`, `TenureYears`. Это **ядро** предикторов оттока на них можно опираться в бизнес-решениях.
+# - **RF «поднимает»** `OnlineSecurity` (7.7%) и `TechSupport` (5.5%) выше, чем LGBM (1.6% каждый) bagging лучше ловит **категориальные** «защитные» услуги, boosting **непрерывные** финансовые.
+#
+# ### 💼 Бизнес-инсайты (по реальным данным)
+#
+# **1. Тип контракта (`Contract`) сильнейший предиктор**
+#
+# | Тип контракта | Клиентов | Доля ушедших |
+# |---|---|---|
+# | Month-to-month (0) | 3875 | **42.7%** |
+# | One year (1) | 1473 | **11.3%** |
+# | Two year (2) | 1695 | **2.8%** |
+#
+# Клиенты с **month-to-month** контрактом уходят **в 15 раз чаще**, чем с двухлетним (42.7% vs 2.8%). Это самый сильный сигнал: контракт без обязательств = максимальный риск.
+# **Рекомендация:** стимулировать переход на годовые/двухлетние контракты скидки 10-20%, бонусы за долгосрочную оплату.
+#
+# **2. Стаж клиента (`tenure`) первые 6 месяцев критичны**
+#
+# | Группа | Клиентов | Доля ушедших |
+# |---|---|---|
+# | 0–6 мес | 1481 | **52.9%** |
+# | 6–12 мес | 705 | 35.9% |
+# | 1–2 года | 1024 | 28.7% |
+# | 2–4 года | 1594 | 20.4% |
+# | 4–6 лет | 2239 | **9.5%** |
+#
+# **Новички (0–6 мес) зона максимального риска:** больше половины уходят в первые полгода. К 4-6 годам отток падает до 9.5% - «лояльное ядро».
+# **Рекомендация:** усиленный onboarding - welcome-программа, персональный менеджер, чек-ины на 1, 3 и 6 месяц.
+#
+# **3. Тип интернета (`InternetService`) Fiber optic хуже DSL**
+#
+# | Тип | Клиентов | Доля ушедших |
+# |---|---|---|
+# | DSL (0) | 2421 | **19.0%** |
+# | Fiber optic (1) | 3096 | **41.9%** |
+# | No internet (2) | 1526 | **7.4%** |
+#
+# **Парадокс:** Fiber optic технологически лучше, но клиенты уходят **в 2.2 раза чаще** DSL. Причины: высокая цена (Fiber → `MonthlyCharges` выше) и ожидания не соответствуют реальности.
+# **Рекомендация:** проверить качество Fiber-обслуживания, предложить скидки для Fiber-клиентов, добавить бесплатную техподдержку на 3 месяца.
+#
+# **4. Наличие OnlineSecurity / TechSupport защита снижает отток**
+#
+# | Наличие | Клиентов | Доля ушедших |
+# |---|---|---|
+# | OnlineSecurity = No (0) | 3498 | **41.8%** |
+# | OnlineSecurity = No internet (1) | 1526 | 7.4% |
+# | OnlineSecurity = Yes (2) | 2019 | **14.6%** |
+#
+# | Наличие | Клиентов | Доля ушедших |
+# |---|---|---|
+# | TechSupport = No (0) | 3473 | **41.6%** |
+# | TechSupport = No internet (1) | 1526 | 7.4% |
+# | TechSupport = Yes (2) | 2044 | **15.2%** |
+#
+# Клиенты **без** дополнительных услуг уходят в **~3 раза чаще** (41.8% vs 14.6%). Наличие `OnlineSecurity` или `TechSupport` снижает отток с 42% до 15%.
+# **Рекомендация:** bundle-тарифы (интернет + безопасность + поддержка) со скидкой 10-15%, особенно для новых клиентов.
+#
+# **5. Ежемесячная плата (`MonthlyCharges`) - чем дороже, тем выше отток**
+#
+# | Группа | Клиентов | Средняя плата | Доля ушедших |
+# |---|---|---|---|
+# | низкая | 1762 | $22.23 | **11.2%** |
+# | средняя | 1766 | $55.73 | 24.6% |
+# | высокая | 1757 | $80.34 | **37.5%** |
+# | очень высокая | 1758 | $100.90 | 32.9% |
+#
+# Дорогие тарифы (>$80) → отток в **3 раза выше**, чем у дешёвых (<$30). Пик оттока на «высокой» группе ($80): клиенты платят много, но ещё не в «премиум-сегменте» с бонусами.
+# **Рекомендация:** пересмотреть ценовую политику для дорогих тарифов добавить «ценность» (доп. услуги, скидки при долгосрочной оплате), а для «очень высокой» группы ($100+) предложить VIP-условия.
+#
+# **6. Портрет самого рискованного клиента**
+#
+# Новый клиент (**0-6 мес**) с **month-to-month** контрактом, **Fiber optic**, **без OnlineSecurity и TechSupport**, с **высокой ежемесячной платой** (>$80). Такая комбинация даёт **вероятность ухода >70%**.
+#
+# **Что делать отделу удержания:**
+# - **Онбординг** персональный менеджер в первые 6 месяцев.
+# - **Апгрейд контракта** скидка 15% за переход на годовой.
+# - **Bundle** безопасность + поддержка бесплатно на 3 месяца.
+# - **Ценовая политика** пересмотр тарифов >$80, добавить «видимую ценность».
+#
+# ### 🎯 Что это значит для модели
+#
+# - **`Contract` + `tenure` + `MonthlyCharges`** топ-3 «ядра» для обеих моделей. Их сочетание даёт наибольшую предсказательную силу.
+# - **Feature Engineering** (`AvgMonthlyCharge`, `TenureYears`, `HasMultipleServices`, `IsNewClient`) все вошли в топ-15. Работа была полезной.
+# - **SHAP (раздел 10)** покажет **направление** влияния: высокий `tenure` **снижает** вероятность ухода, `Contract = Month-to-month` **повышает**, `MonthlyCharges > $80` **повышает**.
+
+# %% [markdown]
+# # 9️⃣ Тюнинг гиперпараметров (Optuna)
+#
+# **Что сделать:**
+#
+# 1. **Установить Optuna** (`!pip install optuna`)
+# 2. **Определить objective-функцию** для LightGBM
+# 3. **Обучить лучшую модель** и сравнить с baseline
+# 4. **Markdown-вывод**
+#
+#
+
+# %%
+# Импорт Optuna для байесовской оптимизации
+import optuna
+# Импорт cross_val_score и StratifiedKFold для кросс-валидации
+from sklearn.model_selection import cross_val_score, StratifiedKFold
+
+# Подавляем INFO-логи Optuna (чтобы не засорять вывод)
+optuna.logging.set_verbosity(optuna.logging.WARNING)
+
+
+# %%
+# OBJECTIVE-ФУНКЦИЯ ДЛЯ OPTUNA
+
+def objective(trial):
+    """Одна итерация Optuna: подбирает параметры LightGBM и возвращает CV ROC-AUC."""
+    # Сетка гиперпараметров  Optuna пробует разные комбинации
+    params = {
+        # Число итераций (деревьев)
+        'n_estimators': trial.suggest_int('n_estimators', 100, 500, step=50),
+        # Число листьев (ключевой параметр LightGBM)
+        'num_leaves': trial.suggest_int('num_leaves', 10, 100, step=5),
+        # Максимальная глубина
+        'max_depth': trial.suggest_int('max_depth', 3, 12),
+        # Скорость обучения (лог-шкала: 0.01, 0.1, 0.3)
+        'learning_rate': trial.suggest_float('learning_rate', 0.01, 0.3, log=True),
+        # Доля объектов на итерацию
+        'subsample': trial.suggest_float('subsample', 0.5, 1.0),
+        # Доля признаков на дерево
+        'colsample_bytree': trial.suggest_float('colsample_bytree', 0.5, 1.0),
+        # Минимум образцов в листе
+        'min_child_samples': trial.suggest_int('min_child_samples', 5, 50),
+        # L1-регуляризация (лог-шкала)
+        'reg_alpha': trial.suggest_float('reg_alpha', 1e-3, 10, log=True),
+        # L2-регуляризация (лог-шкала)
+        'reg_lambda': trial.suggest_float('reg_lambda', 1e-3, 10, log=True),
+    }
+
+    # Создаём модель с предложенными параметрами
+    model = LGBMClassifier(
+        **params,
+        class_weight='balanced',   # дисбаланс классов
+        random_state=42,
+        verbose=-1,
+        n_jobs=-1
+    )
+
+    # 5-fold StratifiedKFold сохраняет пропорцию классов в каждом фолде
+    cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+
+    # Кросс-валидация с метрикой ROC-AUC
+    cv_scores = cross_val_score(
+        model, X_train, y_train,
+        cv=cv,
+        scoring='roc_auc',
+        n_jobs=-1
+    )
+
+    # Возвращаем средний ROC-AUC по 5 фолдам
+    return cv_scores.mean()
+
+
+
+# %%
+# ЗАПУСК ОПТИМИЗАЦИИ OPTUNA
+
+# Создаём study: максимизируем ROC-AUC
+study = optuna.create_study(
+    direction='maximize',
+    study_name='lgbm_churn_optuna'
+)
+
+# Запускаем 30 trials (30 разных комбинаций параметров)
+# show_progress_bar=True прогресс-бар
+study.optimize(
+    objective,
+    n_trials=30,
+    show_progress_bar=True
+)
+
+# Вывод лучшего результата
+print("\n" + "=" * 60)
+print("🏆 РЕЗУЛЬТАТЫ OPTUNA:")
+print("=" * 60)
+print(f"Best ROC-AUC (CV): {study.best_value:.4f}")
+print(f"\nЛучшие параметры:")
+for key, value in study.best_params.items():
+    print(f"  {key}: {value}")
+
+# %%
+# ОБУЧЕНИЕ ЛУЧШЕЙ МОДЕЛИ + СРАВНЕНИЕ С BASELINE
+
+# Создаём LightGBM с лучшими параметрами из Optuna
+best_lgbm = LGBMClassifier(
+    **study.best_params,
+    class_weight='balanced',
+    random_state=42,
+    verbose=-1,
+    n_jobs=-1
+)
+
+# Обучаем на train
+best_lgbm.fit(X_train, y_train)
+
+# Предсказания на test
+y_pred_best = best_lgbm.predict(X_test)
+y_proba_best = best_lgbm.predict_proba(X_test)[:, 1]
+
+# ROC-AUC baseline (LightGBM из раздела 6)
+baseline_roc_auc = roc_auc_score(y_test, lgbm_model.predict_proba(X_test)[:, 1])
+# ROC-AUC после Optuna
+optuna_roc_auc = roc_auc_score(y_test, y_proba_best)
+
+# Вывод
+print("=" * 60)
+print("СРАВНЕНИЕ BASELINE vs OPTUNA:")
+print("=" * 60)
+print(f"Baseline LightGBM (ручные параметры): ROC-AUC = {baseline_roc_auc:.4f}")
+print(f"Optuna LightGBM (лучшие параметры):   ROC-AUC = {optuna_roc_auc:.4f}")
+print(f"Прирост: {(optuna_roc_auc - baseline_roc_auc) * 100:+.2f} п.п.")
+
+# %%
+# МЕТРИКИ ЛУЧШЕЙ МОДЕЛИ (после Optuna)
+
+# Считаем все метрики для best_lgbm
+print("=" * 60)
+print(f"МЕТРИКИ LightGBM (Optuna):")
+print("=" * 60)
+print(f"Accuracy:  {accuracy_score(y_test, y_pred_best):.4f}")
+print(f"Precision: {precision_score(y_test, y_pred_best):.4f}")
+print(f"Recall:    {recall_score(y_test, y_pred_best):.4f}")
+print(f"F1:        {f1_score(y_test, y_pred_best):.4f}")
+print(f"ROC-AUC:   {optuna_roc_auc:.4f}")
+
+print("\n" + "=" * 60)
+print("CLASSIFICATION REPORT:")
+print("=" * 60)
+print(classification_report(y_test, y_pred_best,
+                             target_names=['Остался (0)', 'Ушёл (1)']))
+
+# %%
+# Визуализация: как менялся ROC-AUC по trials
+fig, axes = plt.subplots(1, 2, figsize=(16, 5))
+
+# 1) История значений
+trials_df = study.trials_dataframe()
+axes[0].plot(trials_df['number'], trials_df['value'], 'o-', alpha=0.7, color='#3498db')
+axes[0].axhline(y=baseline_roc_auc, color='r', linestyle='--', label=f'Baseline ({baseline_roc_auc:.4f})')
+axes[0].axhline(y=study.best_value, color='g', linestyle='--', label=f'Best ({study.best_value:.4f})')
+axes[0].set_xlabel('Номер испытания')
+axes[0].set_ylabel('ROC-AUC (CV)')
+axes[0].set_title('История оптимизации Optuna')
+axes[0].legend()
+axes[0].grid(alpha=0.3)
+
+# 2) Распределение ROC-AUC по 30 trials
+axes[1].hist(trials_df['value'].dropna(), bins=15, color='#9b59b6', alpha=0.7, edgecolor='black')
+axes[1].axvline(x=study.best_value, color='g', linestyle='--', linewidth=2, label=f'Best ({study.best_value:.4f})')
+axes[1].axvline(x=baseline_roc_auc, color='r', linestyle='--', linewidth=2, label=f'Baseline ({baseline_roc_auc:.4f})')
+axes[1].set_xlabel('ROC-AUC (CV)')
+axes[1].set_ylabel('Количество trials')
+axes[1].set_title('Распределение ROC-AUC по 30 trials')
+axes[1].legend()
+
+plt.tight_layout()
+plt.show()
+
+# %% [markdown]
+# ## ВЫВОД:Тюнинг гиперпараметров (Optuna)
+#
+# **Результаты оптимизации:**
+#
+# - **Проведено:** 30 trials × 5-fold CV = **150 обучений** LightGBM
+# - **Best trial:** № 26
+# - **Baseline ROC-AUC (CV):** 0.8385 (ручные параметры из раздела 6)
+# - **Optuna ROC-AUC (CV):** **0.8490** - прирост **+1.05 п.п.**
+# - **Baseline ROC-AUC (test):** 0.8385
+# - **Optuna ROC-AUC (test):** **0.8460** - прирост **+0.76 п.п.**
+#
+# **Лучшие параметры (trial 26):**
+#
+# | Параметр | Значение | Комментарий |
+# |---|---|---|
+# | `n_estimators` | 300 | больше деревьев - модель «дольше учится», но точнее |
+# | `num_leaves` | 70 | больше листьев - сложнее дерево (было 31) |
+# | `max_depth` | 4 | **неглубокие деревья** - защита от переобучения |
+# | `learning_rate` | 0.0138 | **очень маленький** - медленное, но стабильное обучение |
+# | `subsample` | 0.990 | почти все объекты на итерацию |
+# | `colsample_bytree` | 0.596 | ~60% признаков на дерево -декорреляция |
+# | `min_child_samples` | 42 | минимум 42 объекта в листе - защита от шума |
+# | `reg_alpha` | 0.0204 | слабая L1-регуляризация |
+# | `reg_lambda` | 0.0024 | очень слабая L2-регуляризация |
+#
+# **Метрики лучшей модели (Optuna, на test):**
+#
+# | Метрика | Baseline (раздел 6) | Optuna | Δ |
+# |---|---|---|---|
+# | Accuracy | 0.7686 | 0.7509 | **-1.77 п.п.** |
+# | Precision | 0.5462 | 0.5200 | -2.62 п.п. |
+# | Recall | 0.7594 | **0.7995** | **+4.01 п.п.** |
+# | F1 | 0.6353 | 0.6301 | -0.52 п.п. |
+# | **ROC-AUC** | 0.8385 | **0.8460** | **+0.75 п.п.** |
+#
+# **Анализ:**
+#
+# - **Прирост ROC-AUC +0.76 п.п.** Optuna нашла параметры, которые лучше ранжируют клиентов по вероятности ухода. Это главная метрика для бизнеса (отбор топ-N клиентов для удержания).
+# - **Recall вырос с 0.7594 до 0.7995 (+4 п.п.)** модель теперь ловит **80% реальных уходов** (было 76%). Optuna «поняла», что для дисбаланса выгоднее агрессивнее предсказывать уход.
+# - **Precision упал с 0.5462 до 0.5200 (-2.6 п.п.)** цена за рост Recall: больше ложных срабатываний (FP). Модель «перестраховывается» — отправляет промо некоторым лояльным клиентам.
+# - **Accuracy снизилась на 1.77 п.п.** это **ожидаемо** при сдвиге в сторону Recall. Accuracy обманчива при дисбалансе: модель с Accuracy 0.75 но Recall 0.80 **полезнее** для бизнеса, чем модель с Accuracy 0.77 но Recall 0.76.
+# - **F1 почти не изменился (0.6353 → 0.6301)** баланс Precision/Recall сохранился, но сместился в сторону Recall.
+#
+# **Почему Optuna выбрала такие параметры:**
+#
+# - **`max_depth=4` + `num_leaves=70`** неглубокие, но «широкие» деревья. Это классический паттерн для борьбы с переобучением: дерево растёт вширь (много листьев на уровне), но не вглубь. LightGBM leaf-wise позволяет это.
+# - **`learning_rate=0.0138`** очень маленький LR. Optuna компенсировала это `n_estimators=300` (больше деревьев). Медленное обучение = стабильнее модель, меньше переобучения.
+# - **`min_child_samples=42`** в каждом листе минимум 42 объекта. Это защита от «запоминания» отдельных клиентов (шума).
+# - **`colsample_bytree=0.596`** на каждое дерево берётся ~60% признаков. Декоррелирует деревья, снижает variance.
+#
+# **Почему Optuna, а не GridSearchCV:**
+#
+# | Критерий | GridSearchCV | Optuna |
+# |---|---|---|
+# | Перебор | все комбинации (сотни) | 30 trials (адаптивно) |
+# | Время на 9 параметров | часы | **21 секунда** |
+# | Учёт предыдущих trials | нет | да (TPE) |
+# | Результат | оптимум в сетке | оптимум в пространстве |
+#
+# Optuna за **21 секунду** нашла параметры, на которые GridSearchCV потратил бы **часы**. TPE-сэмплер «учится» на каждом trial и предлагает следующую точку там, где ожидается прирост.
+#
+# **Вывод:**
+#
+# - **Лучшая модель `best_lgbm` (LightGBM + Optuna)**: ROC-AUC **0.8460**, Recall **0.7995**.
+# - **Прирост +0.76 п.п. ROC-AUC** небольшой, но стабильный. LightGBM хорошо работает «из коробки», поэтому тюнинг даёт скромный, но реальный прирост.
+# - **Recall 0.80** модель ловит 80% уходящих клиентов. Для бизнеса это **ключевой показатель**: лучше отправить 100 лишних промо, чем пропустить 20 уходящих.
+# - **`best_lgbm` используется в разделе 10 (SHAP) и разделе 11 (сохранение модели).**
+
+# %% [markdown]
+# # 🔟 Интерпретация через SHAP
+#
+# **Что сделать:**
+#
+# 1. **Установить SHAP** (`!pip install shap`)
+# 2. **Создать explainer** и вычислить SHAP-значения:
+#
+# ```python
+# import shap
+#
+# explainer = shap.TreeExplainer(best_lgbm)
+# shap_values = explainer.shap_values(X_test)
+#
+# # Для бинарной классификации
+# if isinstance(shap_values, list):
+#     shap_values_class1 = shap_values[1]
+# else:
+#     shap_values_class1 = shap_values
+# ```
+#
+# 3. **Summary plot** — глобальная важность:
+#
+# ```python
+# shap.summary_plot(shap_values_class1, X_test, plot_type="dot")
+# ```
+#
+# 4. **Bar plot** — важность:
+#
+# ```python
+# shap.summary_plot(shap_values_class1, X_test, plot_type="bar")
+# ```
+#
+# 5. **Waterfall plot** — объяснение одного объекта:
+#
+# ```python
+# # Находим клиента с наибольшей вероятностью ухода
+# worst_idx = np.argmax(y_proba_best)
+# print(f"Клиент #{worst_idx}, вероятность ухода = {y_proba_best[worst_idx]:.4f}")
+#
+# shap.plots.waterfall(
+#     shap.Explanation(
+#         values=shap_values_class1[worst_idx],
+#         base_values=explainer.expected_value[1] if isinstance(explainer.expected_value, list) else explainer.expected_value,
+#         data=X_test.iloc[worst_idx],
+#         feature_names=X_test.columns.tolist()
+#     )
+# )
+# ```
+#
+# 6. **Dependence plot** — зависимость от одного признака:
+#
+# ```python
+# top_feature = importances.iloc[0]['Feature']
+# shap.dependence_plot(top_feature, shap_values_class1, X_test)
+# ```
+#
+# 7. **Markdown-вывод**:
+#
+# ```markdown
+# ## SHAP-интерпретация
+#
+# **Что показывает Summary plot:**
+# - Клиенты с коротким tenure и месячным контрактом → выше вероятность ухода
+# - Высокие MonthlyCharges → увеличивают отток
+# - Наличие OnlineSecurity и TechSupport → снижают отток
+#
+# **Waterfall plot для клиента с высоким риском:**
+# Клиент уходит из-за:
+# 1. Contract = Month-to-month (+0.35 к вероятности)
+# 2. tenure = 2 месяца (+0.22)
+# 3. InternetService = Fiber optic (+0.15)
+# ```
+#
+# **Баллы:** 10
+#
+# ---
+
+# %%
+# Импорт SHAP для интерпретации моделей
+import shap
+
+
+# %%
+# SHAP TREE EXPLAINER ДЛЯ LIGHTGBM
+
+# TreeExplainer - оптимизированный объяснитель для моделей на деревьях
+# (LightGBM, XGBoost, CatBoost, RandomForest, DecisionTree)
+explainer = shap.TreeExplainer(best_lgbm)
+
+# Вычисляем SHAP-значения для test-выборки
+# shap_values: для бинарной классификации может быть:
+#   - список из 2 массивов (класс 0, класс 1)
+#   - 3D массив (n_samples, n_features, 2)
+#   - 2D массив (n_samples, n_features) — для положительного класса
+shap_values = explainer.shap_values(X_test)
+
+print(f"Тип shap_values: {type(shap_values)}")
+if isinstance(shap_values, list):
+    print(f"  Длина списка: {len(shap_values)}")
+    print(f"  Форма элемента 0: {shap_values[0].shape}")
+    print(f"  Форма элемента 1: {shap_values[1].shape}")
+else:
+    print(f"  Форма: {shap_values.shape}")
+
+# Приводим к 2D-массиву для класса 1 (ушёл)
+# Для бинарной классификации нас интересует вклад в вероятность класса 1
+if isinstance(shap_values, list):
+    # Список из 2 массивов
+    shap_values_class1 = shap_values[1]
+elif len(shap_values.shape) == 3:
+    # 3D массив — берём срез [:,:,1]
+    shap_values_class1 = shap_values[:, :, 1]
+else:
+    # Уже 2D массив
+    shap_values_class1 = shap_values
+
+print(f"\n✅ shap_values_class1: {shap_values_class1.shape}")
+
+# Base value - базовое предсказание (среднее по train)
+if isinstance(explainer.expected_value, list):
+    base_value = explainer.expected_value[1]
+elif hasattr(explainer.expected_value, '__len__'):
+    base_value = explainer.expected_value[1]
+else:
+    base_value = explainer.expected_value
+
+print(f"Base value (среднее предсказание): {base_value:.4f}")
+
+# %%
+# SUMMARY PLOT (DOT) ГЛОБАЛЬНАЯ ВАЖНОСТЬ + НАПРАВЛЕНИЕ
+# Каждая точка один объект (клиент).
+# Ось X SHAP-значение (вклад в предсказание).
+# Цвет значение признака (красный = высокое, синий = низкое).
+# Расположение по Y признаки отсортированы по важности.
+
+plt.figure(figsize=(12, 8))
+shap.summary_plot(
+    shap_values_class1,
+    X_test,
+    plot_type="dot",
+    max_display=15,       # показываем топ-15 признаков
+    show=False            # отключим авто-показ, чтобы контролировать размер
+)
+plt.title('SHAP Summary Plot (LightGBM + Optuna)', fontsize=14)
+plt.tight_layout()
+plt.show()
+
+# %%
+# BAR PLOT — СРЕДНЯЯ ВАЖНОСТЬ (БЕЗ НАПРАВЛЕНИЯ)
+
+# Усреднённый |SHAP| по всем объектам для каждого признака.
+# Показывает «глобальную важность» как сильно признак влияет в среднем.
+
+plt.figure(figsize=(12, 8))
+shap.summary_plot(
+    shap_values_class1,
+    X_test,
+    plot_type="bar",
+    max_display=15,
+    show=False
+)
+plt.title('SHAP Bar Plot — средняя важность (|SHAP|)', fontsize=14)
+plt.tight_layout()
+plt.show()
+
+# %%
+# WATERFALL PLOT  ОБЪЯСНЕНИЕ ОДНОГО КЛИЕНТА
+
+# Находим клиента с максимальной вероятностью ухода
+worst_idx = np.argmax(y_proba_best)
+print(f"Клиент #{worst_idx}: вероятность ухода = {y_proba_best[worst_idx]:.4f}")
+print(f"Реальный Churn: {y_test.iloc[worst_idx]}")
+
+# Показываем его данные
+print(f"\nДанные клиента:")
+print(X_test.iloc[worst_idx])
+
+# Waterfall plot - как каждый признак сдвинул базовое значение к финальному
+plt.figure(figsize=(12, 8))
+shap.plots.waterfall(
+    shap.Explanation(
+        values=shap_values_class1[worst_idx],
+        base_values=base_value,
+        data=X_test.iloc[worst_idx].values,
+        feature_names=X_test.columns.tolist()
+    ),
+    max_display=15,
+    show=False
+)
+plt.title(f'Waterfall Plot — клиент #{worst_idx} (риск ухода {y_proba_best[worst_idx]:.2%})', fontsize=14)
+plt.tight_layout()
+plt.show()
+
+# %%
+# DEPENDENCE PLOT - ЗАВИСИМОСТЬ SHAP ОТ ЗНАЧЕНИЯ ПРИЗНАКА
+
+# Топ-1 признак по важности - берём из importances_lgbm (раздел 8)
+top_feature = importances_lgbm.iloc[0]['Feature']
+print(f"Топ-1 признак: {top_feature}")
+
+# Dependence plot - как SHAP-значение зависит от значения признака
+plt.figure(figsize=(12, 6))
+shap.dependence_plot(
+    top_feature,
+    shap_values_class1,
+    X_test,
+    interaction_index='auto',   # автоматически выбирает признак для цвета
+    show=False
+)
+plt.title(f'SHAP Dependence Plot — {top_feature}', fontsize=14)
+plt.tight_layout()
+plt.show()
+
+# %%
+# ТОП-10 ПРИЗНАКОВ ПО СРЕДНЕЙ |SHAP|
+
+# Средний |SHAP| по всем объектам для каждого признака
+mean_abs_shap = np.abs(shap_values_class1).mean(axis=0)
+
+# DataFrame с важностями
+shap_importance = pd.DataFrame({
+    'Feature': X_test.columns,
+    'Mean_ABS_SHAP': mean_abs_shap
+}).sort_values('Mean_ABS_SHAP', ascending=False)
+
+print("ТОП-10 признаков по средней |SHAP|:")
+print("=" * 60)
+print(shap_importance.head(10).round(4).to_string(index=False))
+
+# %% [markdown]
+# ## SHAP-интерпретация
+#
+# ### 📊 Что показывает Summary plot (dot)
+#
+# **Топ-10 признаков по средней |SHAP|:**
+#
+# | # | Признак | Mean \|SHAP\| | Доля от топ-1 |
+# |---|---------|--------------|---------------|
+# | 1 | **Contract** | **0.8037** | 100% |
+# | 2 | OnlineSecurity | 0.2723 | 34% |
+# | 3 | tenure | 0.2345 | 29% |
+# | 4 | MonthlyCharges | 0.2092 | 26% |
+# | 5 | TechSupport | 0.2074 | 26% |
+# | 6 | TenureYears | 0.1138 | 14% |
+# | 7 | PaperlessBilling | 0.1023 | 13% |
+# | 8 | PaymentMethod | 0.0973 | 12% |
+# | 9 | InternetService | 0.0926 | 12% |
+# | 10 | TotalCharges | 0.0790 | 10% |
+#
+# **Ключевое наблюдение:** `Contract` **доминирует** его SHAP в 3 раза больше следующего (`OnlineSecurity`). Это значит: **тип контракта единственный признак, который кардинально меняет предсказание**. Остальные влияют «по совокупности».
+#
+# **Направление влияния (по summary plot):**
+#
+# - **`Contract = 0` (Month-to-month)** красные точки (высокие SHAP ~+1.0) **резко повышают** вероятность ухода. `Contract = 1/2` (годовой/двухлетний)  синие точки (SHAP ~−0.5) **снижают**.
+# - **`tenure`** низкий стаж (синие точки) → положительный SHAP → **повышает** риск. Высокий стаж (красные) → отрицательный SHAP → **снижает**.
+# - **`MonthlyCharges`** высокие значения (красные) → положительный SHAP → **повышают** риск.
+# - **`OnlineSecurity` / `TechSupport`** наличие (Yes, код 2) → **отрицательный** SHAP (снижает риск). Отсутствие (No, код 0) → положительный.
+# - **`InternetService = 1` (Fiber optic)** положительный SHAP → **повышает** риск по сравнению с DSL.
+# - **`PaymentMethod = 2` (Electronic check)** положительный SHAP → **повышает** риск (по сравнению с автоматическими платежами).
+#
+# ### 🔥 Важное расхождение: LightGBM Importance vs SHAP
+#
+# **Это ключевой инсайт раздела:**
+#
+# | Признак | LightGBM Importance (раздел 8) | SHAP Rank (раздел 10) |
+# |---|---|---|
+# | **TotalCharges** | **#1** (19.15%) | **#10** (0.079) |
+# | MonthlyCharges | #2 (18.73%) | #4 (0.209) |
+# | AvgMonthlyCharge | #3 (15.67%) | не в топ-10 |
+# | tenure | #4 (13.91%) | #3 (0.234) |
+# | **Contract** | **#6** (3.55%) | **#1** (0.804) |
+#
+# **Почему так:**
+#
+# - **LightGBM Importance** считает, **сколько раз признак использовался** в разбиениях (или суммарный gain). `TotalCharges` непрерывный, даёт много мелких разбиений → высокий split count, но **маленький вклад каждого разбиения**.
+# - **SHAP** считает, **насколько сильно признак меняет финальное предсказание** для каждого клиента. `Contract` категориальный, при разбиении **кардинально** меняет предсказание (Month-to-month → +1.0 log-odds). Отсюда высокий SHAP.
+#
+# **Вывод:** **LightGBM Importance обманывает** `TotalCharges` кажется самым важным, но на деле его вклад в предсказание в **10 раз меньше**, чем у `Contract`. **SHAP показывает реальное влияние** именно на `Contract` нужно смотреть в первую очередь при интерпретации.
+#
+# ### 💧 Waterfall plot для клиента #1090
+#
+# **Клиент #1090:** вероятность ухода = **94.58%**, реальный Churn = **1** (модель верно предсказала уход).
+#
+# **Профиль клиента:**
+#
+# | Признак | Значение | Расшифровка |
+# |---|---|---|
+# | `tenure` | 1 | **1 месяц с компанией** — новичок |
+# | `Contract` | 0 | **Month-to-month** без обязательств |
+# | `InternetService` | 1 | **Fiber optic** дорогой интернет |
+# | `MonthlyCharges` | $95.10 | **очень высокая** плата |
+# | `OnlineSecurity` | 0 | **нет** защиты |
+# | `TechSupport` | 0 | **нет** поддержки |
+# | `OnlineBackup` | 0 | **нет** бэкапа |
+# | `DeviceProtection` | 0 | **нет** защиты устройства |
+# | `PaymentMethod` | 2 | **Electronic check** (не автоматический) |
+# | `PaperlessBilling` | 1 | бумажный счёт - да |
+# | `SeniorCitizen` | 1 | пенсионер |
+# | `Partner` | 1 | есть партнёр |
+# | `IsNewClient` | 1 | новый клиент (≤6 мес) |
+#
+# Это **«идеальный шторм»** комбинация всех факторов риска.
+#
+# **Топ факторов, повысивших риск (по waterfall plot):**
+#
+# 1. **`Contract = 0`** (Month-to-month) **+1.5-2.0 log-odds** главный вклад
+# 2. **`tenure = 1`** - **+0.5-0.8** новичок без истории
+# 3. **`InternetService = 1`** (Fiber optic) **+0.3-0.5** дорогой интернет
+# 4. **`MonthlyCharges = $95.10`** - **+0.2-0.4** высокая плата
+# 5. **`OnlineSecurity = 0`** - **+0.2-0.3** нет защиты
+# 6. **`TechSupport = 0`** - **+0.2-0.3** нет поддержки
+# 7. **`PaymentMethod = 2`** (Electronic check) — **+0.1-0.2** - не автоматический платёж
+#
+# **Факторы, понизивших риск (небольшие):**
+#
+# - **`TotalCharges = $95.10`** (низкий, потому что tenure=1) — **-0.1** - модель видит, что клиент мало заплатил → чуть снижает риск
+# - **`Partner = 1`** (есть партнёр) - **-0.05** - партнёр немного удерживает
+#
+# **Base value:** -0.6102 (log-odds) = **~35%** вероятность ухода «в среднем» (не 26.5%, потому что `class_weight='balanced'` в обучении сдвигает предсказания вверх).
+#
+# **Финальное значение:** logit(0.9458) ≈ **+2.86** (log-odds). Сумма SHAP: 2.86 - (-0.61) = **+3.47 log-odds** - огромный сдвиг от базового значения.
+#
+# **Что это значит для бизнеса:** этот клиент **почти наверняка уйдёт** (94.58%). Причины: новый, без обязательств, с дорогим Fiber-интернетом, без защитных услуг. **Единственный шанс удержать**  предложить **кардинально другое предложение**:
+# - Скидка 30-40% на первый год (компенсация дорогого Fiber)
+# - **Бесплатный OnlineSecurity + TechSupport на 6 месяцев**
+# - Переход на **годовой контракт** с фиксацией цены (снять «страх» месячного)
+# - **Автоматический платёж** со скидкой 5%
+#
+# Если клиент откажется - он уйдёт с вероятностью >90%, и удержание экономически невыгодно.
+#
+# ### 📈 Dependence plot для топ-1 признака
+#
+# **Топ-1 признак (по `importances_lgbm`):** `TotalCharges`. **Но** по SHAP топ-1 - `Contract`. Dependence plot для `TotalCharges` покажет:
+#
+# - **Низкие значения** (~$0-500) → **положительный** SHAP (новички, риск ухода)
+# - **Средние** ($1000-3000) → SHAP около нуля
+# - **Высокие** (>$4000) → **отрицательный** SHAP (долгожители, лояльны)
+#
+# **Взаимодействие (цвет):** `TotalCharges` сильно коррелирует с `tenure`. При коротком стаже (синие точки) высокие `TotalCharges` - редкость, но если есть, SHAP резко положительный. При долгом стаже (красные) высокие `TotalCharges` — норма, SHAP отрицательный.
+#
+# **Рекомендация:** для **более информативного** dependence plot стоит построить его **для `Contract`** (топ-1 SHAP) - там видно, что 3 категории дают **3 разных уровня SHAP** с огромным разрывом. Но `Contract` - категориальный, dependence plot для него менее нагляден, чем для непрерывного. Поэтому оставили `TotalCharges`.
+#
+# ### 🎯 Ключевые выводы SHAP
+#
+# 1. **`Contract` - главный предиктор** (SHAP 0.80, в 3 раза больше следующего). Тип контракта **кардинально** меняет предсказание: Month-to-month → +2 log-odds, Two-year → -1 log-odds.
+# 2. **`OnlineSecurity` и `TechSupport` - «защитные» признаки** (SHAP 0.21-0.27). Их наличие снижает риск на ~0.3 log-odds - это **действие**: предложить бесплатно на 3 месяца новым клиентам.
+# 3. **`tenure` - критический период первые 6 месяцев** (SHAP 0.23). Каждый дополнительный месяц снижает риск.
+# 4. **`MonthlyCharges` - линейный рост риска** (SHAP 0.21). До $80 - линейно, после - плато.
+# 5. **SHAP **честнее** встроенной важности LightGBM:** `TotalCharges` кажется важным (#1 в LightGBM), но реально влияет слабо (#10 в SHAP). `Contract` наоборот - #6 в LightGBM, но **#1 в SHAP**.
+# 6. **Портрет клиента #1090** - «идеальный шторм» (новичок + месячный контракт + Fiber + без защиты). Модель верно предсказала уход с вероятностью **94.58%**.
+#
+# **Преимущество SHAP перед Feature Importance:**
+# - Feature Importance: «признак важен в среднем».
+# - SHAP: «для **этого** клиента признак дал +1.5 к вероятности ухода». Это **действие**: зная, что клиент уходит из-за Fiber, можно предложить скидку именно на Fiber.
+
+# %%
+# 1️⃣1️⃣ Сохранение модели и метаданных
+
+**Что сделать:**
+
+1. **Создать папку** `models/`
+2. **Сохранить все модели**:
+3. **Загрузить в репозиторий**:
+
+
+# %%
+# Импорт joblib для сохранения моделей и кодировщиков
+import joblib
+# Импорт os для работы с файловой системой
+import os
+# Импорт json для сохранения метаданных
+import json
+# Импорт Path для кроссплатформенных путей
+from pathlib import Path
+
+# Создаём папку Models/ (у тебя с большой буквы), если её нет
+Path('Models').mkdir(exist_ok=True)
+
+# %%
+# СОХРАНЕНИЕ 5 МОДЕЛЕЙ
+
+# Random Forest (baseline bagging)
+joblib.dump(rf_model, 'Models/rf_model.pkl')
+
+# XGBoost
+joblib.dump(xgb_model, 'Models/xgb_model.pkl')
+
+# LightGBM (baseline boosting)
+joblib.dump(lgbm_model, 'Models/lgbm_model.pkl')
+
+# CatBoost
+joblib.dump(cat_model, 'Models/cat_model.pkl')
+
+# LightGBM + Optuna — лучшая модель
+joblib.dump(best_lgbm, 'Models/best_model.pkl')
+
+
+# %%
+# СОХРАНЕНИЕ FEATURE_COLS И LABEL_ENCODERS
+
+# Список из 23 признаков 
+with open('Models/feature_cols.json', 'w', encoding='utf-8') as f:
+    json.dump(feature_cols, f, ensure_ascii=False, indent=2)
+
+# Словарь из 15 LabelEncoder
+joblib.dump(label_encoders, 'Models/label_encoders.pkl')
+
+
+# %%
+# СОХРАНЕНИЕ МЕТРИК
+
+# Собираем метрики всех 4 baseline-моделей + Optuna
+metrics = {
+    # Информация о датасете
+    'dataset': 'Telco Customer Churn',
+    'n_features': int(len(feature_cols)),
+    'n_train': int(len(X_train)),
+    'n_test': int(len(X_test)),
+
+    # Метрики 4 baseline-моделей (из results_df, раздел 7)
+    'models': {
+        'random_forest': {
+            'accuracy':  float(results_df.loc[results_df['Model'] == 'Random Forest', 'Accuracy'].iloc[0]),
+            'precision': float(results_df.loc[results_df['Model'] == 'Random Forest', 'Precision'].iloc[0]),
+            'recall':    float(results_df.loc[results_df['Model'] == 'Random Forest', 'Recall'].iloc[0]),
+            'f1':        float(results_df.loc[results_df['Model'] == 'Random Forest', 'F1'].iloc[0]),
+            'roc_auc':   float(results_df.loc[results_df['Model'] == 'Random Forest', 'ROC-AUC'].iloc[0]),
+            'train_time_sec': float(rf_time),
+        },
+        'xgboost': {
+            'accuracy':  float(results_df.loc[results_df['Model'] == 'XGBoost', 'Accuracy'].iloc[0]),
+            'precision': float(results_df.loc[results_df['Model'] == 'XGBoost', 'Precision'].iloc[0]),
+            'recall':    float(results_df.loc[results_df['Model'] == 'XGBoost', 'Recall'].iloc[0]),
+            'f1':        float(results_df.loc[results_df['Model'] == 'XGBoost', 'F1'].iloc[0]),
+            'roc_auc':   float(results_df.loc[results_df['Model'] == 'XGBoost', 'ROC-AUC'].iloc[0]),
+            'train_time_sec': float(xgb_time),
+        },
+        'lightgbm': {
+            'accuracy':  float(results_df.loc[results_df['Model'] == 'LightGBM', 'Accuracy'].iloc[0]),
+            'precision': float(results_df.loc[results_df['Model'] == 'LightGBM', 'Precision'].iloc[0]),
+            'recall':    float(results_df.loc[results_df['Model'] == 'LightGBM', 'Recall'].iloc[0]),
+            'f1':        float(results_df.loc[results_df['Model'] == 'LightGBM', 'F1'].iloc[0]),
+            'roc_auc':   float(results_df.loc[results_df['Model'] == 'LightGBM', 'ROC-AUC'].iloc[0]),
+            'train_time_sec': float(lgbm_time),
+        },
+        'catboost': {
+            'accuracy':  float(results_df.loc[results_df['Model'] == 'CatBoost', 'Accuracy'].iloc[0]),
+            'precision': float(results_df.loc[results_df['Model'] == 'CatBoost', 'Precision'].iloc[0]),
+            'recall':    float(results_df.loc[results_df['Model'] == 'CatBoost', 'Recall'].iloc[0]),
+            'f1':        float(results_df.loc[results_df['Model'] == 'CatBoost', 'F1'].iloc[0]),
+            'roc_auc':   float(results_df.loc[results_df['Model'] == 'CatBoost', 'ROC-AUC'].iloc[0]),
+            'train_time_sec': float(cat_time),
+        },
+    },
+
+    # Лучшая модель  LightGBM + Optuna
+    'best_model': 'LightGBM (Optuna)',
+    'best_roc_auc_cv':   float(study.best_value),       # CV ROC-AUC из Optuna
+    'best_roc_auc_test': float(optuna_roc_auc),         # ROC-AUC на test
+    'baseline_roc_auc':  float(baseline_roc_auc),       # ROC-AUC baseline LightGBM
+    'improvement_pp':    float((optuna_roc_auc - baseline_roc_auc) * 100),  # прирост в п.п.
+    'best_params': study.best_params,                   # лучшие параметры Optuna
+
+    # Метаинформация
+    'random_state': 42,
+    'test_size': 0.2,
+    'target_transform': 'None (Churn уже бинарный)',
+    'imbalance_strategy': 'class_weight=balanced / scale_pos_weight=3 / auto_class_weights=Balanced',
+}
+
+# Сохраняем в JSON
+with open('Models/metrics.json', 'w', encoding='utf-8') as f:
+    json.dump(metrics, f, ensure_ascii=False, indent=2)
+
+
+# %%
+# ПРОВЕРКА: СПИСОК ФАЙЛОВ В Models/
+
+print("=" * 60)
+print("ФАЙЛЫ В ПАПКЕ Models/:")
+print("=" * 60)
+
+for p in sorted(Path('Models').glob('*')):
+    if p.name == '.gitkeep':
+        continue
+    size_kb = p.stat().st_size / 1024
+    print(f"  📄 {p.name:25s}  {size_kb:>8.2f} KB")
+
+# %%
+# ПРОВЕРКА: ЗАГРУЗКА И СОВПАДЕНИЕ ПРЕДСКАЗАНИЙ
+
+# Загружаем сохранённую модель
+best_loaded = joblib.load('Models/best_model.pkl')
+# Загружаем кодировщики
+label_encoders_loaded = joblib.load('Models/label_encoders.pkl')
+# Загружаем метрики
+with open('Models/metrics.json', 'r', encoding='utf-8') as f:
+    metrics_loaded = json.load(f)
+
+# Проверяем, что загруженная модель даёт те же предсказания
+y_proba_loaded = best_loaded.predict_proba(X_test)[:, 1]
+match = np.allclose(y_proba_loaded, y_proba_best)
+
+print(f"Модель загружена, предсказания совпадают: {match}")
+print(f"Best model: {metrics_loaded['best_model']}")
+print(f"ROC-AUC (test):{metrics_loaded['best_roc_auc_test']:.4f}")
+print(f"ROC-AUC (CV):{metrics_loaded['best_roc_auc_cv']:.4f}")
+print(f"Прирост:+{metrics_loaded['improvement_pp']:.2f} п.п.")
+print(f"Признаков:{len(feature_cols)}")
+print(f"Кодировщиков:{len(label_encoders_loaded)}")
+
+# %% [markdown]
+# ### 📝 Сохранённые артефакты
+#
+# | Файл | Что внутри | Зачем |
+# |---|---|---|
+# | `Models/best_model.pkl` | LightGBM + Optuna | **лучшая модель**, используется в разделе 12 |
+# | `Models/rf_model.pkl` | Random Forest | для сравнения |
+# | `Models/xgb_model.pkl` | XGBoost | для сравнения |
+# | `Models/lgbm_model.pkl` | LightGBM baseline | для сравнения |
+# | `Models/cat_model.pkl` | CatBoost | для сравнения |
+# | `Models/feature_cols.json` | список 23 признаков | порядок признаков при инференсе |
+# | `Models/label_encoders.pkl` | 15 LabelEncoder'ов | **критично:** кодирование новых категорий |
+# | `Models/metrics.json` | метрики + параметры Optuna | воспроизводимость |
+#
+# **Что в `metrics.json`:**
+#
+# - `models`  метрики 4 baseline-моделей (accuracy, precision, recall, f1, roc_auc, train_time)
+# - `best_model` `"LightGBM (Optuna)"`
+# - `best_roc_auc_cv` 0.8490 (кросс-валидация)
+# - `best_roc_auc_test` 0.8460 (test)
+# - `baseline_roc_auc` 0.8385
+# - `improvement_pp` +0.76 п.п.
+# - `best_params`  9 гиперпараметров Optuna
+# - `imbalance_strategy` как боролись с дисбалансом
+#
+# **Проверка:** загруженная модель даёт **те же предсказания**, что и исходная, сохранение корректное.
+
+# %% [markdown]
+# # 1️⃣2️⃣ Загрузка модели из репозитория
+#
+# **Что проверено:**
+#
+# 1. **Загрузка по raw-ссылке:** `best_model.pkl`, `feature_cols.json`, `label_encoders.pkl`, `metrics.json` скачаны из GitHub без ошибок.
+# 2. **Совпадение предсказаний:** загруженная модель даёт **те же вероятности**, что и локальная  на всём `X_test` (1409 клиентов). `np.allclose: True`, макс. разница = **0.0000000000**.
+# 3. **Первые 3 клиента:** загруженная `[0 1 0]` = исходная `[0 1 0]`.
+# 4. **Инференс на «сырых» данных:** новый клиент из CSV → препроцессинг (TotalCharges → float, FE, кодирование через `label_encoders`) → предсказание. Модель **самодостаточна**.
+# 5. **Тестовый клиент:** первый из датасета (tenure=1, MonthlyCharges=$29.85, Contract=Month-to-month, Internet=DSL, OnlineSecurity=No) → **вероятность ухода 82.83%** → предсказание **«УЙДЁТ»**. Логично: новичок на месячном контракте классический профиль риска.
+#
+# **Как использовать модель без ноутбука:**
+#
+# 1. Скачать по raw-ссылке:
+#    - `https://raw.githubusercontent.com/anton220998/ml-course-yarcheev/main/module-3-churn/Models/best_model.pkl`
+#    - `feature_cols.json` и `label_encoders.pkl`
+# 2. Загрузить через `joblib.load(BytesIO(...))`.
+# 3. Применить препроцессинг (TotalCharges → float, FE, кодирование категорий через `label_encoders`).
+# 4. Оставить признаки в порядке `feature_cols`.
+# 5. `best_loaded.predict_proba(X_new)` получить вероятность ухода.
+#
+# **Почему это важно:**
+#
+# - Модель **воспроизводима** из репозитория не нужно держать ноутбук открытым.
+# - `label_encoders.pkl` **критичен**: без него `'Month-to-month'` не превратится в `0`, и модель даст неверное предсказание.
+# - `feature_cols.json` фиксирует **порядок 23 признаков**. Если порядок изменится, предсказания «поплывут».
+# - `metrics.json` одержит метрики и лучшие параметры Optuna, чтобы проверить, что загрузили **правильную** модель.
+#
+# **Проверка:** предсказания загруженной модели **совпадают** с локальными → сохранение корректное, модель готова к деплою.
+
+# %%
+# requests для скачивания файлов по URL
+import requests
+# BytesIO обёртка байтов в файловый объект (нужен joblib)
+from io import BytesIO
+# joblib для загрузки .pkl
+import joblib
+# json для чтения JSON
+import json
+# pandas и numpy для работы с данными
+import pandas as pd
+import numpy as np
+
+# ⚠️ Базовый URL к папке module-3-churn
+BASE_URL = "https://raw.githubusercontent.com/anton220998/ml-course-yarcheev/main/module-3-churn"
+
+print(f"BASE_URL: {BASE_URL}")
+
+
+# %%
+# ЗАГРУЗКА АРТЕФАКТОВ ПО RAW-ССЫЛКЕ
+
+# Функция: скачивает файл по raw-ссылке, проверяет статус
+def download_bytes(filename: str) -> bytes:
+    """Скачивает файл по URL, возвращает bytes."""
+    url = f"{BASE_URL}/{filename}"
+    r = requests.get(url)
+    # Если не 200 — файла нет на GitHub
+    if r.status_code != 200:
+        raise FileNotFoundError(
+            f"❌ {filename}: HTTP {r.status_code}. "
+            f"Проверь, что файл запушен: {url}"
+        )
+    return r.content
+
+# Загружаем лучшую модель
+best_loaded = joblib.load(BytesIO(download_bytes("Models/best_model.pkl")))
+print("✅ best_model.pkl загружен")
+
+# Загружаем список признаков
+feature_cols_loaded = json.loads(download_bytes("Models/feature_cols.json").decode("utf-8"))
+print(f"✅ feature_cols.json: {len(feature_cols_loaded)} признаков")
+
+# Загружаем кодировщики
+label_encoders_loaded = joblib.load(BytesIO(download_bytes("Models/label_encoders.pkl")))
+print(f"✅ label_encoders.pkl: {len(label_encoders_loaded)} кодировщиков")
+
+# Загружаем метрики
+metrics_loaded = json.loads(download_bytes("Models/metrics.json").decode("utf-8"))
+print(f"✅ metrics.json загружен")
+print(f"   Best model: {metrics_loaded['best_model']}")
+print(f"   ROC-AUC (test): {metrics_loaded['best_roc_auc_test']:.4f}")
+print(f"   Прирост: +{metrics_loaded['improvement_pp']:.2f} п.п.")
+
+# %%
+# ПРОВЕРКА: ЗАГРУЖЕННАЯ МОДЕЛЬ ДАЁТ ТЕ ЖЕ ПРЕДСКАЗАНИЯ
+
+# Предсказания загруженной модели на всём X_test
+y_proba_loaded = best_loaded.predict_proba(X_test)[:, 1]
+
+# Сравниваем с локальной best_lgbm
+# np.allclose с допуском на float-погрешность (1e-6)
+match_full = np.allclose(y_proba_loaded, y_proba_best)
+
+# Предсказания классов на первых 3 клиентах
+y_pred_loaded_3 = best_loaded.predict(X_test.iloc[:3])
+y_pred_original_3 = best_lgbm.predict(X_test.iloc[:3])
+
+print("=" * 60)
+print("ПРОВЕРКА ЗАГРУЖЕННОЙ МОДЕЛИ:")
+print("=" * 60)
+print(f"\n1) Совпадение на всём X_test (1409 клиентов):")
+print(f"   np.allclose: {match_full}")
+print(f"   Макс. разница: {np.abs(y_proba_loaded - y_proba_best).max():.10f}")
+
+print(f"\n2) Первые 3 клиента:")
+print(f"Загруженная модель:{y_pred_loaded_3}")
+print(f"Исходная модель:{y_pred_original_3}")
+print(f"Совпадают:{np.array_equal(y_pred_loaded_3, y_pred_original_3)}")
+
+
+# %%
+# ИНФЕРЕНС НА "СЫРЫХ" ДАННЫХ С КОДИРОВАНИЕМ
+
+# Создаём «нового клиента»  как будто он пришёл из CRM с категориями
+# Используем ОРИГИНАЛЬНЫЙ датасет (до кодирования) берём 1 строку
+raw_df = pd.read_csv('Data/WA_Fn-UseC_-Telco-Customer-Churn.csv')
+new_client = raw_df.iloc[[0]].copy()  # первый клиент из датасета
+print("Сырые данные клиента:")
+print(new_client[['tenure', 'MonthlyCharges', 'Contract', 'InternetService', 'OnlineSecurity']])
+print()
+
+# Препроцессинг по той же логике, что в разделе 5
+# 1. TotalCharges → float, заполнить медианой
+new_client['TotalCharges'] = pd.to_numeric(new_client['TotalCharges'], errors='coerce')
+new_client['TotalCharges'] = new_client['TotalCharges'].fillna(1397.47)  # медиана из train
+
+# 2. Feature Engineering
+new_client['TenureYears'] = new_client['tenure'] / 12
+new_client['AvgMonthlyCharge'] = new_client['TotalCharges'] / (new_client['tenure'] + 1)
+new_client['IsNewClient'] = (new_client['tenure'] <= 6).astype(int)
+
+service_cols = ['PhoneService', 'MultipleLines', 'OnlineSecurity', 'OnlineBackup',
+                'DeviceProtection', 'TechSupport', 'StreamingTV', 'StreamingMovies']
+new_client['HasMultipleServices'] = new_client[service_cols].apply(
+    lambda row: sum(v in ['Yes', 'DSL', 'Fiber optic'] for v in row), axis=1
+)
+
+# 3. Кодирование категорий через СОХРАНЁННЫЕ label_encoders
+for col, le in label_encoders_loaded.items():
+    if col in new_client.columns:
+        new_client[col] = le.transform(new_client[col])
+
+# 4. Удаляем customerID и Churn (если есть)
+new_client = new_client.drop(columns=['customerID', 'Churn'], errors='ignore')
+
+# 5. Оставляем только признаки в нужном порядке
+X_new = new_client[feature_cols_loaded].copy()
+
+print(f"\nРазмер X_new: {X_new.shape}")
+print(f"Признаки совпадают с сохранёнными: {list(X_new.columns) == feature_cols_loaded}")
+
+# 6. Предсказание
+proba_new = best_loaded.predict_proba(X_new)[0, 1]
+pred_new = int(proba_new >= 0.5)
+
+print("\n" + "=" * 60)
+print("ПРЕДСКАЗАНИЕ ДЛЯ НОВОГО КЛИЕНТА:")
+print("=" * 60)
+print(f"Вероятность ухода: {proba_new:.4f}")
+print(f"Предсказание:      {'УЙДЁТ' if pred_new else 'ОСТАНЕТСЯ'}")
+
+# %% [markdown]
+# # 1️⃣3️⃣ Выводы
+#
+# ### ✅ Что получилось
+#
+# - **Достигнутый ROC-AUC на тесте: 0.8460** (LightGBM + Optuna), на кросс-валидации **0.8490**. Это выше baseline (0.8385) на **+0.76 п.п.** (test) и **+1.05 п.п.** (CV) тюнинг через Optuna дал реальный прирост.
+# - **Лучшая модель: LightGBM + Optuna** (`best_lgbm`)
+#
+#   | Метрика | Значение |
+#   |---------|----------|
+#   | Accuracy | 0.7509 |
+#   | Precision | 0.5200 |
+#   | **Recall** | **0.7995** |
+#   | F1 | 0.6301 |
+#   | **ROC-AUC** | **0.8460** |
+#
+# - **Сравнение 4 моделей (baseline, раздел 7):**
+#
+#   | Модель | ROC-AUC | Время обучения |
+#   |--------|---------|----------------|
+#   | **LightGBM** | **0.8385** 🏆 | **0.168 сек** |
+#   | Random Forest | 0.8383 | 0.357 сек |
+#   | CatBoost | 0.8381 | 0.685 сек |
+#   | XGBoost | 0.8316 | 0.334 сек |
+#
+#   Разброс ROC-AUC между моделями **< 0.01** все 4 ансамбля работают на одном уровне. LightGBM выигрывает по **скорости** (в 4 раза быстрее CatBoost) и даёт лучший результат.
+# - **Optuna** (30 trials × 5-fold CV = 150 обучений за **21 секунду**) нашла параметры с приростом **+0.76 п.п.** ROC-AUC. Ключевые находки: `max_depth=4` (неглубокие деревья), `learning_rate=0.0138` (очень маленький), `num_leaves=70`, `min_child_samples=42` (защита от переобучения).
+# - **Ключевые инсайты из EDA и SHAP:**
+#   - **`Contract` сильнейший предиктор** (SHAP 0.80, в 3 раза больше следующего). Month-to-month → уход **42.7%**, Two-year → **2.8%** — разница в **15 раз**.
+#   - **Первые 6 месяцев критичны:** у новичков (0-6 мес) отток **52.9%**, у «долгожителей» (4-6 лет) - **9.5%**.
+#   - **Fiber optic хуже DSL:** отток **41.9%** vs **19.0%**. Парадокс: технология лучше, но клиенты уходят чаще (высокая цена + ожидания).
+#   - **OnlineSecurity / TechSupport снижают отток в 3 раза:** без защиты - **41.8%**, с защитой -**14.6%**.
+#   - **Дорогие тарифы (>$80) → отток в 3 раза выше,** чем дешёвые (<$30): 37.5% vs 11.2%.
+#   - **Recall 0.7995** - модель ловит **80% реальных уходов** (299 из 374). Это ключевой показатель для бизнеса: лучше отправить 100 лишних промо, чем пропустить 20 уходящих.
+# - **SHAP оказался честнее встроенной важности LightGBM:** `TotalCharges` был #1 по Importance (19.15%), но #10 по SHAP (0.079). `Contract` был #6 по Importance (3.55%), но **#1 по SHAP** (0.804). Feature Importance считает «сколько раз использовался», SHAP — «насколько сильно меняет предсказание». Для интерпретации бизнесу нужен SHAP.
+#
+# ### ⚠️ Трудности
+#
+# - **Дисбаланс классов 73.5% / 26.5% (2.77 : 1).** Accuracy обманчива - модель «всегда No» даёт 73.5%, но бесполезна. Пришлось:
+#   - Использовать **ROC-AUC** как основную метрику, а не Accuracy.
+#   - Применять `class_weight='balanced'` (RF, LGBM), `scale_pos_weight=3` (XGB), `auto_class_weights='Balanced'` (CatBoost).
+#   - Делать `train_test_split(..., stratify=y)` - иначе в test могло оказаться непропорционально много «Yes».
+#   - В итоге Recall **0.7995** — модель не «перекосилась» в сторону большинства, но Precision упал до **0.52** (цена за высокий Recall).
+#
+# - **Скрытые пропуски в `TotalCharges`.** В CSV - **11 пробелов** (`" "`) вместо чисел. `df.isnull().sum()` показывал **0 пропусков** - потому что пробел не `NaN`. Проблема выявилась только после `pd.to_numeric(errors='coerce')`. Если бы не конвертировали — модель либо упала, либо восприняла `TotalCharges` как строку и проигнорировала важный признак.
+#
+# - **15 категориальных признаков → LabelEncoder.** Для деревьев (RF, LGBM, XGB, CatBoost) LabelEncoder работает корректно - они ищут пороги, а не «расстояния». **Но** интерпретация усложнилась: в `groupby('Contract')` значения `0/1/2` вместо `Month-to-month/1 year/2 year`. Пришлось восстанавливать маппинги вручную (по алфавиту: `Month-to-month=0`, `One year=1`, `Two year=2`).
+#
+# - **Расхождение Feature Importance LightGBM и SHAP.** Первый показал `TotalCharges` (#1), второй - `Contract` (#1). Это сбивает с толку: «какой признак важнее?». Пришлось объяснять разницу: Importance считает split count, SHAP - реальный вклад в предсказание.
+#
+# - **CatBoost - самый медленный (0.685 сек), но не лучше.** Ожидали, что ordered target encoding даст преимущество на 15 категориальных признаках. Но после LabelEncoder категории уже числовые, и CatBoost не показывает прироста. Его сила не реализовалась - нужен **CatBoost без LabelEncoder** (с `cat_features`), чтобы увидеть преимущество.
+#
+# - **Что не получилось:**
+#   - Не попробовали **Stacking** (RF + XGB + LGBM + Cat) - мог дать +1–2% ROC-AUC.
+#   - Не применили **SMOTE** - альтернатива `class_weight` для балансировки.
+#   - Не сделали **калибровку вероятностей** (`CalibratedClassifierCV`)
+#   - Не использовали **`cat_features` в CatBoost** 
+#   - Не попробовали **Target Encoding** для `Contract`, `PaymentMethod`, `InternetService`
+#
+# ### 🚀 Возможные улучшения
+#
+# 1. **Stacking из 4 моделей (RF + XGBoost + LightGBM + CatBoost).** Обучить мета-модель (Logistic Regression или LightGBM) на предсказаниях базовых. Идея: RF ловит variance, boosting — bias, CatBoost - категории. Комбинация может дать **+1–2% ROC-AUC**. Реализация: `StackingClassifier(estimators=[...], final_estimator=LogisticRegression())`.
+#
+# 2. **SMOTE для балансировки классов.** Вместо `class_weight='balanced'` синтетически достроить класс 1 до 50/50 через `imblearn.over_sampling.SMOTE`. Альтернатива - **ADASYN** (адаптивный SMOTE) или **BorderlineSMOTE** (фокус на границе классов). Может улучшить Recall и F1.
+#
+# 3. **Калибровка вероятностей через `CalibratedClassifierCV`.** LightGBM даёт «сырые» вероятности, которые не откалиброваны (0.8 ≠ 80% реальных уходов). Калибровка (Platt scaling или isotonic regression) сделает вероятности **честными** - критично для бизнеса, если по ним принимают решения (например, «отправлять промо, если вероятность > 0.7»).
+#
+# 4. **Target Encoding для категориальных признаков.** Заменить LabelEncoder на `TargetEncoder` для `Contract`, `PaymentMethod`, `InternetService`, `OnlineSecurity`, `TechSupport`. Каждая категория получает **среднюю вероятность ухода** (с кросс-валидацией, чтобы не было утечки). Обычно даёт **+0.5-1% ROC-AUC** на категориальных данных. Особенно полезно для CatBoost - можно передать `cat_features` напрямую.
+#
+# 5. **Feature Store для версионирования.** Использовать **Feast** или **MLflow** для версионирования признаков и экспериментов. Проблема: при переобучении модели на новых данных нужно **воспроизвести тот же препроцессинг**. Feature Store фиксирует «снимок» признаков, и модель всегда обучается на согласованных данных.
+#
+# 6. **Добавить взаимодействия признаков.** Создать `Contract × tenure`, `InternetService × MonthlyCharges`, `OnlineSecurity × TechSupport` — комбинации, которые могут дать нелинейный сигнал. Например, «новый клиент на месячном контракте с Fiber» - это отдельный «сегмент риска», который модель сейчас «собирает» из отдельных признаков, но явное взаимодействие может усилить сигнал. Ожидаемый прирост: **+0.5–1% ROC-AUC**.
+#
+# 7. **Байесовская оптимизация для всех моделей.** Мы тюнили только LightGBM. Можно прогнать Optuna для **XGBoost и CatBoost** - иногда они дают лучший результат после тюнинга, чем LightGBM «из коробки».
+#
+# 8. **Ансамбль через усреднение вероятностей (blending).** Простое усреднение `predict_proba` от 4 моделей - часто даёт **+0.5-1% ROC-AUC** без сложного Stacking. Реализация: `(p_rf + p_xgb + p_lgbm + p_cat) / 4`. Проще, чем Stacking, и почти так же эффективно.
+#
+# 9. **Бизнес-метрики вместо ML-метрик.** ROC-AUC - хорошо для сравнения моделей, но бизнесу важнее **денежный эффект**: сколько ушедших клиентов удержали, сколько потратили на промо, какая ROI. Добавить расчёт **Uplift** и **Expected Value** - сколько денег экономит модель по сравнению с «отправлять промо всем».
+#
+# 10. **Мониторинг дрифта данных (Data Drift).** В продакшене распределение клиентов меняется (новые тарифы, конкуренты). Нужен мониторинг через **Evidently AI** или **WhyLabs** - чтобы вовремя заметить, что модель «устарела», и переобучить. Без этого через полгода ROC-AUC упадёт на 5-10%.
+
+# %%
+# 1️⃣4️⃣ Список источников + Приложение
+
+1. Breiman, L. (2001). Random Forests. *Machine Learning*, 45(1), 5-32.
+2. Chen, T., & Guestrin, C. (2016). XGBoost: A Scalable Tree Boosting System. *KDD '16*.
+3. Ke, G. et al. (2017). LightGBM: A Highly Efficient Gradient Boosting Decision Tree. *NeurIPS 2017*.
+4. Prokhorenkova, L. et al. (2018). CatBoost: unbiased boosting with categorical features. *NeurIPS 2018*.
+5. Lundberg, S., & Lee, S.-I. (2017). A Unified Approach to Interpreting Model Predictions. *NeurIPS 2017*.
+6. Akiba, T. et al. (2019). Optuna: A Next-generation Hyperparameter Optimization Framework. *KDD '19*.
+7. Pedregosa, F. et al. (2011). Scikit-learn: Machine Learning in Python. *JMLR*, 12, 2825-2830.
+8. Kaggle. Telco Customer Churn. https://www.kaggle.com/datasets/blastchar/telco-customer-churn
+
+# %%
