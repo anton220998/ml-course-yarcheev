@@ -1,8 +1,8 @@
-# Module 3 — Customer Churn: Ансамблевые методы
+# Module 3 - Customer Churn: Ансамблевые методы
 
 **Датасет:** Telco Customer Churn
 **Задача:** бинарная классификация (Churn: Yes / No)
-**Дата обучения:** 2026-12-10
+**Дата обучения:** 15.12.2026
 
 ## Результаты
 
@@ -20,10 +20,10 @@
 
 ## Структура
 
-- `notebook3.ipynb` — полный отчёт (14 разделов)
-- `Data/` — датасет (`WA_Fn-UseC_-Telco-Customer-Churn.csv`) + `churn_info.md`
-- `Models/` — 5 моделей, кодировщики, метрики
-- `requirements.txt` — зависимости
+- `notebook3.ipynb` - полный отчёт (14 разделов)
+- `Data/` - датасет (`WA_Fn-UseC_-Telco-Customer-Churn.csv`) + `churn_info.md`
+- `Models/` - 5 моделей, кодировщики, метрики
+- `requirements.txt` - зависимости
 
 ## Как запустить
 
