@@ -18,7 +18,7 @@
 
 ## Структура
 
-- `notebook2.ipynb` — полный отчёт (14 разделов)
+- `notebook2.ipynb` - полный отчёт (14 разделов)
 - `Data/` - данные (`train.csv`, `test.csv`, `house_prices_info.md`)
 - `Models/` - 4 модели + scaler + feature_cols.json + metrics.json
 - `requirements.txt` — зависимости
