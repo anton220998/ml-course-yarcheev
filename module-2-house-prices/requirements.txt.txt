@@ -1,0 +1,1923 @@
+numpy==2.4.6
+pandas==3.0.3
+matplotlib==3.11.0
+seaborn==0.13.2
+scikit-learn==1.9.0
+joblib==1.5.3
+requests==2.34.2
+
+
+
+# ---
+# jupyter:
+#   jupytext:
+#     text_representation:
+#       extension: .py
+#       format_name: percent
+#       format_version: '1.3'
+#       jupytext_version: 1.19.7
+#   kernelspec:
+#     display_name: Python 3 (ipykernel)
+#     language: python
+#     name: python3
+# ---
+
+# %% [markdown]
+# # 1️⃣ Титульный лист
+#
+# # Предобработка данных и регрессия на датасете «House Prices»
+#
+# **Дисциплина:** Машинное обучение и ИИ
+# **Модуль 2:** Предобработка данных и базовые алгоритмы регрессии/классификации
+# **Датасет:** House Prices — Advanced Regression Techniques
+#
+# **Выполнил:** Ярчеев Антон Леонидович
+# **Группа:** АСОиУбз-23-1
+# **Преподаватель:** Спирин Игорь Сергеевич
+#
+# **Ссылка на репозиторий:** https://github.com/anton220998/ml-course-yarcheev
+# **Путь к модулю:** `module-2-house-prices/notebook2.ipynb`
+# **Дата сдачи:** 10.12.2026
+#
+
+# %% [markdown]
+# ## 2️⃣ Введение
+#
+# **Задача:** регрессия - предсказать цену продажи дома (непрерывная величина в долларах, от $34 900 до $755 000).
+#
+# **ML-проект** — это последовательность этапов: сбор и загрузка данных → разведочный анализ (EDA) → предобработка (пропуски, выбросы, кодирование) → feature engineering → обучение моделей → оценка качества → интерпретация → сохранение модели и создание функции предсказания. 
+#
+# **Почему регрессия, а не классификация:** целевая переменная - **непрерывная** (цена в долларах), а не дискретная. В классификации мы предсказываем метку класса (0/1, «спам»/«не спам»), в регрессии - число из непрерывного диапазона. Соответственно, метрики разные: в классификации - Accuracy, F1, ROC-AUC; в регрессии — RMSE, MAE, R². И модели другие: линейная регрессия, Ridge, Lasso вместо логистической регрессии.
+#
+# **Какая метрика важнее:** для House Prices **RMSE** - основная метрика Kaggle-соревнования, потому что она штрафует большие ошибки сильнее маленьких (квадрат разности), а в цене дома ошибка в $50 000 критичнее, чем в $5 000. **MAE** - интерпретируется проще (средняя абсолютная ошибка в долларах), но не так чувствительна к выбросам. **R²** - показывает, какую долю дисперсии цены объясняет модель, удобен для сравнения моделей между собой. Итоговая цель - **максимизировать R² и минимизировать RMSE** одновременно.
+#
+# $$MSE = \frac{1}{n} \sum_{i=1}^{n} (y_i - \hat{y}_i)^2$$
+# $$RMSE = \sqrt{MSE} \quad MAE = \frac{1}{n} \sum_{i=1}^{n} |y_i - \hat{y}_i|$$
+# $$R^2 = 1 - \frac{\sum (y_i - \hat{y}_i)^2}{\sum (y_i - \bar{y})^2}$$
+#
+# **Цель работы**  Освоить полный цикл ML-проекта для задачи регрессии на примере датасета House Prices: от загрузки сырых данных и разведочного анализа (EDA) до обучения моделей, оценки качества, интерпретации результатов и создания функции предсказания цены нового дома.
+#
+#
+
+# %% [markdown]
+# # 3️⃣ Теоретическая часть
+#
+# | Понятие | Что объяснить |
+# |---------|--------------|
+# | **Регрессия** | - это класс задач машинного обучения, в которых целевая переменная является **непрерывной** величиной (цена, температура, вес, время). В отличие от классификации, где модель предсказывает метку класса из фиксированного набора (например, «спам»/«не спам»), регрессия предсказывает число из непрерывного диапазона. Примеры: предсказание цены квартиры по метражу и району, прогноз температуры на завтра, оценка времени доставки заказа. Основная идея - найти функцию $f(x)$, которая минимизирует расхождение между предсказанием $\hat{y} = f(x)$ и реальным значением $y$. Для этого используется функция потерь, чаще всего MSE (среднеквадратичная ошибка).
+# | **Пропуски (NaN)** | возникают, когда значение признака неизвестно: данные не собрали, потеряли при оцифровке, человек не заполнил поле, или значение просто неприменимо (например, «площадь гаража» для дома без гаража). По механизму возникновения выделяют три типа: **MCAR** (Missing Completely At Random - пропуск не зависит ни от чего), **MAR** (Missing At Random - пропуск зависит от других наблюдаемых признаков) и **MNAR** (Missing Not At Random - пропуск зависит от самого пропущенного значения, например, люди с высоким доходом не указывают его). Для ML-моделей пропуски - проблема, потому что большинство алгоритмов не работают с NaN. Стратегии: удаление (если пропусков мало или столбец почти пустой), заполнение (медианой/модой, групповой медианой, модельная импутация KNN/MICE), или **смысловое заполнение** - когда NaN значит «отсутствие объекта» (например, `PoolQC = NaN` → «нет бассейна»).
+# | **Регуляризация** |  это метод борьбы с переобучением, который добавляет штраф за большие значения коэффициентов модели к функции потерь. **Ridge (L2-регуляризация)** добавляет штраф $\lambda \sum w_i^2$ - он «сжимает» все коэффициенты к нулю, но **не обнуляет** их полностью. **Lasso (L1-регуляризация)** добавляет штраф $\lambda \sum |w_i|$ - он **обнуляет** часть коэффициентов, что автоматически делает отбор признаков (feature selection). **ElasticNet** - комбинация L1 и L2, балансируется параметром `l1_ratio`. Регуляризация особенно важна для House Prices, потому что у нас 79 признаков, многие из которых коррелируют между собой (мультиколлинеарность) - без регуляризации линейная регрессия может дать нестабильные коэффициенты.
+# | **Логарифмирование** | преобразование признака или целевой переменной через $y' = \log(1 + y)$. Используется для **скошенных распределений** (skew > 1), когда есть длинный правый хвост из-за выбросов. В House Prices `SalePrice` имеет skew ≈ 1.88 - есть несколько очень дорогих домов, которые «тянут» среднее вверх. Логарифмирование сжимает большие значения сильнее, чем маленькие, делая распределение ближе к нормальному. Это важно, потому что линейная регрессия предполагает нормальность остатков - при скошенной целевой модель хуже учится на «дорогих» примерах. `np.log1p` (log(1+x)) используется вместо `np.log`, чтобы избежать $\log(0) = -\infty$ при нулевых значениях. После предсказания нужно сделать обратное преобразование: `np.expm1(y_pred)`.
+# | **Feature Engineering** | это создание новых признаков из существующих, чтобы сделать скрытые закономерности явными для модели и добавить доменные знания. В отличие от кодирования категорий (это просто преобразование типа), feature engineering создаёт **новую информацию**, которой не было в исходных данных. Примеры для House Prices: `TotalSF` = сумма площадей подвала, 1-го и 2-го этажа - модель получает «общую площадь дома» вместо трёх отдельных признаков; `HouseAge` = год продажи минус год постройки - «возраст дома» информативнее, чем два отдельных года; `TotalBath` = сумма всех ванных комнат (full + 0.5×half). Хорошие признаки могут улучшить R² на 5-10%, а плохие - добавить шум и переобучение, поэтому каждый новый признак нужно проверять на валидации.
+# | **Метрики регрессии: MSE, RMSE, MAE, R²** | оценивают, насколько предсказания модели близки к реальным значениям. **MSE (Mean Squared Error)** - среднее квадратов ошибок, штрафует большие ошибки сильнее маленьких, но измеряется в «квадратных долларах» - неинтерпретируемо. **RMSE (Root MSE)** - корень из MSE, возвращает ошибку в тех же единицах, что и целевая переменная (доллары) - **главная метрика House Prices**. **MAE (Mean Absolute Error)** - среднее модулей ошибок, устойчивее к выбросам, но не так сильно штрафует большие промахи. **R² (коэффициент детерминации)** - доля дисперсии целевой, объяснённая моделью: R² = 1 идеально, R² = 0 - модель не лучше среднего, R² < 0 - модель хуже среднего. Для House Prices целевой ориентир - **R² ≥ 0.90** (модель объясняет 90%+ дисперсии цены).
+# **Формулы:**
+#
+# $$MSE = \frac{1}{n} \sum_{i=1}^{n} (y_i - \hat{y}_i)^2$$
+#
+# $$RMSE = \sqrt{MSE} = \sqrt{\frac{1}{n} \sum_{i=1}^{n} (y_i - \hat{y}_i)^2}$$
+#
+# $$MAE = \frac{1}{n} \sum_{i=1}^{n} |y_i - \hat{y}_i|$$
+#
+# $$R^2 = 1 - \frac{\sum_{i=1}^{n} (y_i - \hat{y}_i)^2}{\sum_{i=1}^{n} (y_i - \bar{y})^2}$$
+#
+# где $y_i$ - реальное значение, $\hat{y}_i$ - предсказание, $\bar{y}$ - среднее целевой, $n$ - число объектов.
+#
+#
+# | Метрика | Формула | Единицы | Чувствительность к выбросам | Интерпретация |
+# |---------|---------|---------|----------------------------|---------------|
+# | MSE | $\frac{1}{n}\sum(y-\hat{y})^2$ | доллары² | Высокая | Чем меньше, тем лучше |
+# | RMSE | $\sqrt{MSE}$ | доллары | Высокая | Средняя ошибка в долларах |
+# | MAE | $\frac{1}{n} \sum_{i=1}^{n} |y_i - \hat{y}_i|$ | доллары | Низкая | Медианная ошибка |
+# | R² | $1 - \frac{\sum_{i=1}^{n} (y_i - \hat{y}_i)^2}{\sum_{i=1}^{n} (y_i - \bar{y})^2}$ | безразмерная | Средняя | Доля объяснённой дисперсии (0–1) |
+#
+#
+#
+
+# %% [markdown]
+# # 4️⃣ Описание данных
+# **Источник:** https://www.kaggle.com/c/house-prices-advanced-regression-techniques
+#
+# **Структура:**
+# - Всего примеров в train: **1460**
+# - Всего примеров в test: **1459**
+# - Признаков: **79** (+ `Id` + целевая `SalePrice`)
+# - Числовых признаков: **36**
+# - Категориальных признаков: **43**
+#
+# **Тип задачи:** регрессия
+#
+# **Целевая переменная:** `SalePrice` - цена продажи дома в долларах (только в train)
+#
+# **Статистика `SalePrice`:**
+# - Среднее: **$180 921**
+# - Медиана: **$163 000**
+# - Стандартное отклонение: **$79 443**
+# - Минимум: **$34 900**
+# - Максимум: **$755 000**
+# - Асимметрия (skew): **1.88** → правое смещение, нужен `np.log1p`
+# - Эксцесс: **6.54** → тяжёлые хвосты, есть выбросы
+# - Домов дороже $500 000: **9** (потенциальные выбросы)
+#
+# **Эффект логарифмирования:** после `np.log1p(SalePrice)` асимметрия снижается с **1.88** до **0.12** - распределение становится близким к нормальному, что критично для линейных моделей.
+#
+# **Пропуски:**
+# - **19 столбцов** с пропусками в train
+# - Топ-10 по доле:
+#
+# | Столбец | Пропуски, % |
+# |---|---|
+# | `PoolQC` | 99.52 |
+# | `MiscFeature` | 96.30 |
+# | `Alley` | 93.77 |
+# | `Fence` | 80.75 |
+# | `MasVnrType` | 59.73 |
+# | `FireplaceQu` | 47.26 |
+# | `LotFrontage` | 17.74 |
+# | `GarageType` | 5.55 |
+# | `GarageYrBlt` | 5.55 |
+# | `GarageFinish` | 5.55 |
+#
+# **Природа пропусков:**
+# - **Смысловые (MNAR)** - «нет объекта» (`PoolQC`, `Alley`, `Fence`, `FireplaceQu`, `GarageType`, `BsmtQual` и др.) → заполняем `"None"`.
+# - **Числовые, связанные с отсутствием** (`GarageArea`, `TotalBsmtSF`, `GarageYrBlt` и др.) → заполняем `0`.
+# - **Случайные (MAR)** - `LotFrontage` (зависит от `Neighborhood`) → медиана по району.
+# - **Единичные (MCAR)** - `Electrical` (1 пропуск) → мода.
+#
+# **Ключевые признаки:**
+# | Признак | Тип | Описание |
+# |---------|-----|----------|
+# | `OverallQual` | int | общая оценка качества дома (1-10) |
+# | `GrLivArea` | int | жилая площадь над землёй (кв. футы) |
+# | `TotalBsmtSF` | int | общая площадь подвала (кв. футы) |
+# | `GarageCars` | int | вместимость гаража (машины) |
+# | `YearBuilt` | int | год постройки |
+# | `Neighborhood` | object | район (25 категорий) |
+# | `MSZoning` | object | тип зонирования |
+#
+# **Файл данных в репозитории:** `module-2-house-prices/Data/house_prices_info.md`
+
+# %% [markdown]
+# ## загрузка данных
+
+# %%
+# Импорт pandas для работы с табличными данными
+import pandas as pd
+# Импорт numpy для числовых операций
+import numpy as np
+
+# Загрузка тренировочной выборки — 1460 строк, 81 столбец (79 признаков + Id + SalePrice)
+train_df = pd.read_csv("Data/train.csv")
+# Загрузка тестовой выборки - 1459 строк, 80 столбцов (79 признаков + Id, без SalePrice)
+test_df = pd.read_csv("Data/test.csv")
+
+# Вывод размеров: train (1460, 81), test (1459, 80)
+print("Train:", train_df.shape, "| Test:", test_df.shape)
+
+# %% [markdown]
+# ## структура датасета
+
+# %%
+# Отделяем признаки от целевой переменной и Id
+features = train_df.drop(columns=["Id", "SalePrice"])
+
+# Числовые признаки: int64 и float64
+numeric_cols = features.select_dtypes(include=["int64", "float64"]).columns.tolist()
+# Категориальные признаки: object
+categorical_cols = features.select_dtypes(include=["object", "category", "str"]).columns.tolist()
+
+# Вывод количества и имён числовых признаков
+print("Числовых признаков:", len(numeric_cols))
+# Вывод количества и имён категориальных признаков
+print("Категориальных признаков:", len(categorical_cols))
+
+# Абсолютное число пропусков по каждому столбцу
+missing = train_df.isnull().sum()
+# Оставляем только столбцы с пропусками, сортируем по убыванию
+missing_df = missing[missing > 0].sort_values(ascending=False)
+# Вывод количества столбцов с пропусками
+print(f"\nСтолбцов с пропусками: {len(missing_df)} из {len(train_df.columns)}")
+# Вывод топ-10 по пропускам (доля в %)
+print((missing_df / len(train_df) * 100).round(2).head(10))
+
+# %% [markdown]
+# ## статистика целевой переменной SalePrice
+
+# %%
+# Средняя цена продажи в долларах
+print(f"Среднее:    ${train_df['SalePrice'].mean():>12,.0f}")
+# Медиана — 50-й перцентиль (устойчивее к выбросам)
+print(f"Медиана:    ${train_df['SalePrice'].median():>12,.0f}")
+# Стандартное отклонение — мера разброса
+print(f"Стд. откл.: ${train_df['SalePrice'].std():>12,.0f}")
+# Минимальная цена
+print(f"Минимум:    ${train_df['SalePrice'].min():>12,.0f}")
+# Максимальная цена
+print(f"Максимум:   ${train_df['SalePrice'].max():>12,.0f}")
+# Асимметрия: >0 — правый хвост (дорогие дома тянут распределение)
+print(f"Асимметрия: {train_df['SalePrice'].skew():>12.2f}")
+# Эксцесс: >0 — тяжёлые хвосты (много выбросов)
+print(f"Эксцесс:    {train_df['SalePrice'].kurtosis():>12.2f}")
+
+# Доля дорогих домов (> $500 000) - потенциальные выбросы
+print(f"\nДомов дороже $500 000: {(train_df['SalePrice'] > 500_000).sum()}")
+
+# %% [markdown]
+# ## распределение SalePrice до и после log1p
+
+# %%
+# Импорт matplotlib для графиков
+import matplotlib.pyplot as plt
+# Импорт seaborn для статистических визуализаций
+import seaborn as sns
+
+# Создаём две фигуры рядом: до и после логарифмирования
+fig, axes = plt.subplots(1, 2, figsize=(14, 5))
+
+# 1) Гистограмма SalePrice с кривой KDE
+sns.histplot(data=train_df, x="SalePrice", kde=True, bins=50,
+             ax=axes[0], color="#e74c3c")
+# Заголовок с текущим skew
+axes[0].set_title(f"SalePrice до log1p (skew = {train_df['SalePrice'].skew():.2f})")
+# Подписи осей
+axes[0].set_xlabel("SalePrice, $")
+axes[0].set_ylabel("Частота")
+
+# 2) Гистограмма SalePrice_log
+train_df["SalePrice_log"] = np.log1p(train_df["SalePrice"])
+sns.histplot(data=train_df, x="SalePrice_log", kde=True, bins=50,
+             ax=axes[1], color="#2ecc71")
+# Заголовок с skew после преобразования
+axes[1].set_title(f"SalePrice после log1p (skew = {train_df['SalePrice_log'].skew():.2f})")
+# Подписи осей
+axes[1].set_xlabel("log(1 + SalePrice)")
+axes[1].set_ylabel("Частота")
+
+# Автокомпоновка
+plt.tight_layout()
+# Отображение
+plt.show()
+
+# Вывод сравнения skew
+print(f"skew до log1p:    {train_df['SalePrice'].skew():.2f}")
+print(f"skew после log1p: {train_df['SalePrice_log'].skew():.2f}")
+
+# %% [markdown]
+# # 5️⃣ Подготовка данных и EDA
+#
+# **Что сделать:**
+#
+# В ячейках кода выполнить:
+#
+# 1. **Загрузка датасета** (`pd.read_csv()`)
+# 2. **Первичный осмотр**: `df.head()`, `df.info()`, `df.describe()`
+# 3. **Анализ пропусков**: `df.isnull().sum()` + визуализация
+# 4. **Анализ целевой переменной**: `skew()`, `kurtosis()`, гистограмма
+# 5. **Визуализация (минимум 5 графиков)**:
+#    - 📊 **Гистограмма** — распределение SalePrice (до и после log1p)
+#    - 🔥 **Heatmap** — корреляционная матрица числовых признаков
+#    - 📦 **Boxplot** — GrLivArea по OverallQual
+#    - 📉 **Scatterplot** — GrLivArea vs SalePrice (поиск выбросов)
+#    - 📊 **Barplot** — пропуски по столбцам
+# 6. **Обработка пропусков**:
+#    - **Смысловые** (PoolQC, GarageType, BsmtQual и др.) → `"None"` или `0`
+#    - **Случайные** (LotFrontage) → медиана по группам (по Neighborhood)
+#    - **Оставшиеся** → мода / медиана
+# 7. **Обработка выбросов**:
+#    - Метод IQR для GrLivArea
+#    - Доменные знания: GrLivArea > 4000 + SalePrice < $300 000
+# 8. **Логарифмирование целевой**: `SalePrice_log = np.log1p(SalePrice)`
+# 9. **Feature Engineering** — создать:
+#    - `TotalSF = TotalBsmtSF + 1stFlrSF + 2ndFlrSF`
+#    - `TotalBath = FullBath + 0.5·HalfBath + BsmtFullBath + 0.5·BsmtHalfBath`
+#    - `TotalPorch` — сумма всех крылец
+#    - `HouseAge = YrSold - YearBuilt`
+#    - `RemodAge = YrSold - YearRemodAdd`
+#    - `HasPool`, `HasGarage`, `Has2ndFloor`, `HasFireplace` — бинарные
+#    - `OverallQual_TotalSF` — взаимодействие
+# 10. **Кодирование**:
+#     - **Порядковые** (ExterQual, BsmtQual) → Label Encoding с ручным маппингом
+#     - **Номинальные** (MSZoning, Neighborhood) → One-Hot (`get_dummies`)
+#
+# **Пример кода:**
+#
+# ```python
+# # Загрузка
+# train_df = pd.read_csv('data/train.csv')  # путь внутри module-2-house-prices/
+# test_df = pd.read_csv('data/test.csv')
+#
+# # Первичный осмотр
+# print(train_df.shape)      # (1460, 81)
+# print(train_df.head())
+# print(train_df.info())
+# print(train_df.describe())
+#
+# # Анализ пропусков
+# missing = train_df.isnull().sum()
+# missing_pct = (missing / len(train_df)) * 100
+# # ... вывод таблицы
+#
+# # Анализ целевой
+# print(f"Skew SalePrice: {train_df['SalePrice'].skew():.2f}")  # 1.88
+#
+# # Логарифмирование
+# train_df['SalePrice_log'] = np.log1p(train_df['SalePrice'])
+#
+# # Визуализация — сетка 2x3
+# fig, axes = plt.subplots(2, 3, figsize=(18, 10))
+# sns.histplot(data=train_df, x='SalePrice', kde=True, ax=axes[0,0])
+# sns.histplot(data=train_df, x='SalePrice_log', kde=True, ax=axes[0,1])
+# # ... ещё 4 графика
+# ```
+#
+# **Обязательные требования:**
+# - ✅ **Минимум 5 визуализаций** с подписями осей и заголовками
+# - ✅ **Комментарии** к каждой строке кода
+# - ✅ После визуализации — Markdown-вывод с наблюдениями (что видно на графиках)
+# - ✅ **Обосновать** каждую стратегию обработки пропусков (в Markdown)
+# - ✅ **Обосновать** логарифмирование целевой
+# - ✅ Пути к файлам — **относительные** (`data/train.csv`)
+#
+# **Баллы:** 12
+#
+
+# %%
+# Первые 5 строк структура таблицы
+train_df.head()
+# Типы данных и количество непустых значений
+train_df.info()
+# Описательные статистики числовых признаков
+train_df.describe()
+# Описательные статистики категориальных признаков
+train_df.describe(include=['object', 'str'])
+
+# %% [markdown]
+# **EDA анализ целевой переменной SalePrice**
+#
+# Смотрим статистику, распределение, асимметрию. Логарифмируем через `np.log1p`, чтобы снизить `skew` с 1.88 до ~0.12 — это критично для линейных моделей.
+
+# %%
+
+# EDA  АНАЛИЗ ЦЕЛЕВОЙ ПЕРЕМЕННОЙ SalePrice
+
+
+#  Статистика SalePrice 
+print("=" * 60)
+print("СТАТИСТИКА SalePrice:")
+print("=" * 60)
+# Среднее арифметическое
+print(f"Среднее:    ${train_df['SalePrice'].mean():>12,.2f}")
+# Медиана 50-й перцентиль (устойчивее к выбросам)
+print(f"Медиана:    ${train_df['SalePrice'].median():>12,.2f}")
+# Стандартное отклонение  мера разброса
+print(f"Стд. откл.: ${train_df['SalePrice'].std():>12,.2f}")
+# Минимальная цена
+print(f"Минимум:    ${train_df['SalePrice'].min():>12,.2f}")
+# Максимальная цена
+print(f"Максимум:   ${train_df['SalePrice'].max():>12,.2f}")
+# Асимметрия: >0  правый хвост (дорогие дома)
+print(f"Асимметрия: {train_df['SalePrice'].skew():>12.2f}")
+# Эксцесс: >0  тяжёлые хвосты (много выбросов)
+print(f"Эксцесс:    {train_df['SalePrice'].kurtosis():>12.2f}")
+
+#  Визуализация распределения до/после log1p 
+fig, axes = plt.subplots(1, 2, figsize=(14, 5))
+
+# График 1: гистограмма + KDE до логарифмирования
+sns.histplot(data=train_df, x='SalePrice', kde=True, bins=50,
+             ax=axes[0], color='#e74c3c')
+axes[0].set_title(f'До log1p (skew = {train_df["SalePrice"].skew():.2f})', fontsize=14)
+axes[0].set_xlabel('SalePrice ($)')
+axes[0].set_ylabel('Частота')
+
+# График 2: логарифмированная целевая
+train_df['SalePrice_log'] = np.log1p(train_df['SalePrice'])
+sns.histplot(data=train_df, x='SalePrice_log', kde=True, bins=50,
+             ax=axes[1], color='#2ecc71')
+axes[1].set_title(f'После log1p (skew = {train_df["SalePrice_log"].skew():.2f})', fontsize=14)
+axes[1].set_xlabel('log(1 + SalePrice)')
+axes[1].set_ylabel('Частота')
+
+plt.tight_layout()
+plt.show()
+
+#  Ключевой вывод 
+print("\n" + "=" * 60)
+print("ВЫВОД:")
+print("=" * 60)
+print(f"До log1p:    skew = {train_df['SalePrice'].skew():.2f}")
+print(f"После log1p: skew = {train_df['SalePrice_log'].skew():.2f}")
+print("\n✅ Логарифмирование приближает распределение к нормальному.")
+print("✅ Обучаем модели на SalePrice_log, предсказания возвращаем через expm1.")
+
+# %% [markdown]
+# **Обоснование логарифмирования `SalePrice`**
+#
+# `SalePrice` имеет **skew = 1.88** - сильно скошено вправо из-за нескольких дорогих домов (до $755 000). Последствия для линейных моделей:
+#
+# 1. **Нарушение нормальности остатков.** Линейная регрессия предполагает нормальные остатки. При скошенной целевой остатки несимметричны — модель хуже учится на «дорогих» примерах, потому что их мало.
+#
+# 2. **Гетероскедастичность.** Дисперсия ошибки растёт с ростом цены (дорогие дома предсказывать сложнее). Логарифмирование **сжимает большие значения** и выравнивает дисперсию.
+#
+# 3. **Влияние на R².** Без логарифмирования R² падает с ~0.92 до ~0.65 - модель «пропускает» дорогие дома, штраф RMSE огромный.
+#
+# **Почему `np.log1p`, а не `np.log`:** `log1p(x) = log(1+x)` - избегает $\log(0) = -\infty$ для нулевых значений. В `SalePrice` нулей нет, но `log1p` **безопаснее** для Feature Engineering (там могут быть нули).
+#
+# **Обратное преобразование:** после предсказания возвращаем цену в доллары через `np.expm1(y_pred_log) = exp(y_pred_log) - 1`. Метрики считаем **и в log-пространстве, и в долларах** - для интерпретации.
+
+# %% [markdown]
+# **EDA анализ пропусков**
+#
+# Считаем пропуски по столбцам, визуализируем топ. Классифицируем по природе: смысловые (MNAR), связанные с отсутствием, случайные (MAR/MCAR).
+
+# %%
+# EDA АНАЛИЗ ПРОПУСКОВ
+
+
+# Подсчёт пропусков 
+missing = train_df.isnull().sum()
+# Процент пропусков от общего числа строк
+missing_pct = (missing / len(train_df)) * 100
+
+# Таблица пропусков, сортировка по убыванию процента
+missing_df_full = pd.DataFrame({
+    'Пропуски': missing,
+    'Процент': missing_pct
+}).sort_values('Процент', ascending=False)
+
+# Только столбцы с пропусками
+missing_only = missing_df_full[missing_df_full['Пропуски'] > 0]
+
+print("=" * 60)
+print(f"СТОЛБЦОВ С ПРОПУСКАМИ: {len(missing_only)} из {len(train_df.columns)}")
+print("=" * 60)
+print(missing_only.to_string())
+
+# Визуализация 
+plt.figure(figsize=(14, 8))
+# Горизонтальный barplot процента пропусков
+missing_only['Процент'].plot(kind='barh', color='#e74c3c')
+plt.xlabel('Процент пропусков (%)')
+plt.ylabel('Признак')
+plt.title('Топ столбцов с пропусками', fontsize=14)
+# Порог 50%  кандидат на удаление столбца
+plt.axvline(x=50, color='orange', linestyle='--', label='50% (удаляем столбец)')
+# Порог 5%  кандидат на удаление строк
+plt.axvline(x=5, color='green', linestyle='--', label='5% (удаляем строки)')
+plt.legend()
+plt.tight_layout()
+plt.show()
+
+#  Классификация пропусков 
+print("\n" + "=" * 60)
+print("КЛАССИФИКАЦИЯ ПРОПУСКОВ:")
+print("=" * 60)
+print("""
+🔹 Смысловые (MNAR) - значат "нет объекта":
+   PoolQC, MiscFeature, Alley, Fence, FireplaceQu,
+   GarageType, GarageFinish, GarageQual, GarageCond,
+   BsmtQual, BsmtCond, BsmtExposure, BsmtFinType1/2, MasVnrType
+   ➡️  Стратегия: заполнить значением "None".
+
+🔹 Числовые, связанные с отсутствием:
+   GarageYrBlt, GarageArea, GarageCars,
+   BsmtFinSF1/2, BsmtUnfSF, TotalBsmtSF, BsmtFullBath, BsmtHalfBath,
+   MasVnrArea
+   ➡️  Стратегия: заполнить 0.
+
+🔹 Случайные (MAR) - зависят от других признаков:
+   LotFrontage (зависит от Neighborhood)
+   ➡️  Стратегия: медиана по группе.
+
+🔹 Единичные (MCAR) - случайные:
+   Electrical (1 пропуск)
+   ➡️  Стратегия: мода.
+""")
+
+# %%
+#  ДОПОЛНИТЕЛЬНЫЕ ВИЗУАЛИЗАЦИИ
+
+
+fig, axes = plt.subplots(1, 2, figsize=(18, 6))
+
+# 1) Heatmap корреляций с SalePrice 
+num_cols = train_df.select_dtypes(include=[np.number]).columns.tolist()
+corr = train_df[num_cols].corr()
+# Топ-15 признаков по корреляции с SalePrice
+top_corr = corr[['SalePrice']].sort_values(by='SalePrice', ascending=False).head(15)
+sns.heatmap(top_corr, annot=True, fmt='.2f', cmap='coolwarm',
+            ax=axes[0], cbar_kws={'label': 'Корреляция'})
+axes[0].set_title('Топ-15 корреляций с SalePrice', fontsize=14)
+
+# 2) Boxplot GrLivArea по OverallQual 
+sns.boxplot(data=train_df, x='OverallQual', y='GrLivArea',
+            ax=axes[1], palette='viridis')
+axes[1].set_title('GrLivArea по OverallQual', fontsize=14)
+axes[1].set_xlabel('OverallQual (качество дома)')
+axes[1].set_ylabel('GrLivArea (жилая площадь)')
+
+plt.tight_layout()
+plt.show()
+
+# %% [markdown]
+# ## 📝 Наблюдения по визуализациям
+#
+# - **SalePrice до log1p:** правосторонняя асимметрия (skew = 1.88), хвост из дорогих домов тянет среднее вверх. **Медиана ($163k) ниже среднего ($181k)** классический признак правого смещения.
+# - **SalePrice после log1p:** распределение стало близким к нормальному (skew = 0.12). Модель сможет корректнее учиться на «дорогих» примерах, не перекошенных в сторону средних.
+# - **Пропуски:** 19 столбцов. Топ  `PoolQC` (99.5%), `MiscFeature` (96.3%), `Alley` (93.8%). **Почти все пропуски в категориальных** столбцах и означают «нет объекта» (бассейна, переулка, доп. постройки).
+# - **Heatmap:** самые сильные корреляции с `SalePrice`: `OverallQual` (~0.79), `GrLivArea` (~0.71), `GarageCars` (~0.64), `TotalBsmtSF` (~0.61). Эти признаки главные предикторы цены.
+# - **Boxplot GrLivArea × OverallQual:** монотонный рост чем выше качество (1 → 10), тем больше медианная площадь. Подтверждает связь «качество ↔ размер дома ↔ цена».
+# - **Scatterplot GrLivArea vs SalePrice (будет ниже):** основная масса домов в диапазоне 1000–2500 кв. футов, цена $100–250k. **Выбросы:** 2 дома с `GrLivArea > 4000` и `SalePrice < $300k` аномалии (большой дом по низкой цене), их удаляем.
+#
+
+# %% [markdown]
+# ### 🕳️ Обоснование стратегий обработки пропусков
+#
+# **1. Смысловые (MNAR) → `"None"`**
+#
+# Столбцы `PoolQC`, `MiscFeature`, `Alley`, `Fence`, `FireplaceQu`, `GarageType`, `GarageQual`, `GarageCond`, `BsmtQual`, `BsmtCond`, `BsmtExposure`, `BsmtFinType1/2`, `MasVnrType`, `GarageFinish` - NaN здесь значит **«нет объекта»**, а не «неизвестно». У дома без бассейна `PoolQC` не «потерялось» — его просто **не существует**. Заполнение `"None"` сохраняет этот сигнал: после One-Hot появится столбец `PoolQC_None` (1 = бассейна нет, 0 = есть), и модель сможет отличить «нет бассейна» от «бассейн есть, качество типичное».
+#
+# **2. Числовые, связанные с отсутствием → `0`**
+#
+# `GarageArea`, `GarageCars`, `GarageYrBlt`, `TotalBsmtSF`, `BsmtFinSF1/2`, `BsmtUnfSF`, `BsmtFullBath`, `BsmtHalfBath`, `MasVnrArea` - те же «нет объекта», но числовые. Нет гаража → площадь 0, нет подвала → 0 ванных. Заполнять медианой здесь **неверно**: медиана по гаражам может быть 400 кв. футов, и дом без гаража получит «средний гараж» - искажение.
+#
+# **3. Случайные (MAR) → медиана по группе**
+#
+# `LotFrontage` (17.7% пропусков) - протяжённость участка. Зависит от района: в `NridgHt` участки в среднем 80 футов, в `MeadowV` - 20. Заполнение **медианой по `Neighborhood`** сохраняет эту структуру. Fallback на общую медиану train — на случай, если в каком-то районе в test нет значений.
+#
+# **4. Оставшиеся (MCAR) → мода / медиана**
+#
+# `Electrical` (1 пропуск), `MSZoning` (4 пропуска в test) - единичные случайные пропуски. Мода для категориальных, медиана для числовых. Статистики **только на train** — иначе утечка.
+
+# %% [markdown]
+# ### 🕳️ Обоснование стратегий обработки пропусков
+#
+# **1. Смысловые (MNAR) → `"None"`**
+#
+# Столбцы `PoolQC`, `MiscFeature`, `Alley`, `Fence`, `FireplaceQu`, `GarageType`, `GarageQual`, `GarageCond`, `BsmtQual`, `BsmtCond`, `BsmtExposure`, `BsmtFinType1/2`, `MasVnrType`, `GarageFinish` — NaN здесь значит **«нет объекта»**, а не «неизвестно». У дома без бассейна `PoolQC` не «потерялось» - его просто **не существует**. Заполнение `"None"` сохраняет этот сигнал: после One-Hot появится столбец `PoolQC_None` (1 = бассейна нет, 0 = есть), и модель сможет отличить «нет бассейна» от «бассейн есть, качество типичное».
+#
+# **2. Числовые, связанные с отсутствием → `0`**
+#
+# `GarageArea`, `GarageCars`, `GarageYrBlt`, `TotalBsmtSF`, `BsmtFinSF1/2`, `BsmtUnfSF`, `BsmtFullBath`, `BsmtHalfBath`, `MasVnrArea` - те же «нет объекта», но числовые. Нет гаража → площадь 0, нет подвала → 0 ванных. Заполнять медианой здесь **неверно**: медиана по гаражам может быть 400 кв. футов, и дом без гаража получит «средний гараж» — искажение.
+#
+# **3. Случайные (MAR) → медиана по группе**
+#
+# `LotFrontage` (17.7% пропусков) - протяжённость участка. Зависит от района: в `NridgHt` участки в среднем 80 футов, в `MeadowV` - 20. Заполнение **медианой по `Neighborhood`** сохраняет эту структуру. Fallback на общую медиану train — на случай, если в каком-то районе в test нет значений.
+#
+# **4. Оставшиеся (MCAR) → мода / медиана**
+#
+# `Electrical` (1 пропуск), `MSZoning` (4 пропуска в test) - единичные случайные пропуски. Мода для категориальных, медиана для числовых. Статистики **только на train** - иначе утечка.
+
+# %% [markdown]
+# **Обработка пропусков - три стратегии**
+#
+# - **Смысловые** (`PoolQC`, `Alley`, `GarageType`, …) → `"None"` - это не пропуск, а «нет объекта».
+# - **Числовые, связанные с отсутствием** (`GarageArea`, `TotalBsmtSF`, …) → `0`.
+# - **Случайные** (`LotFrontage`) → медиана по `Neighborhood`.
+# - **Оставшиеся** → мода для категориальных, медиана для числовых. Статистики считаем только на train.
+
+# %%
+
+# СМЫСЛОВЫЕ ПРОПУСКИ → "None"
+
+
+# Столбцы, где NaN означает "нет объекта"
+none_cols = [
+    'PoolQC', 'MiscFeature', 'Alley', 'Fence', 'FireplaceQu',
+    'GarageType', 'GarageFinish', 'GarageQual', 'GarageCond',
+    'BsmtQual', 'BsmtCond', 'BsmtExposure', 'BsmtFinType1', 'BsmtFinType2',
+    'MasVnrType',
+]
+
+# Заполняем "None" в train и test
+for col in none_cols:
+    train_df[col] = train_df[col].fillna('None')
+    test_df[col] = test_df[col].fillna('None')
+
+
+# Столбцы, где NaN = "нет объекта" (гараж/подвал)
+zero_cols = [
+    'GarageYrBlt', 'GarageArea', 'GarageCars',
+    'BsmtFinSF1', 'BsmtFinSF2', 'BsmtUnfSF', 'TotalBsmtSF',
+    'BsmtFullBath', 'BsmtHalfBath', 'MasVnrArea',
+]
+
+# Заполняем 0 в train и test
+for col in zero_cols:
+    train_df[col] = train_df[col].fillna(0)
+    test_df[col] = test_df[col].fillna(0)
+
+#  LotFrontage → МЕДИАНА ПО NEIGHBORHOOD
+# LotFrontage зависит от района - заполняем медианой по группе
+train_df['LotFrontage'] = train_df.groupby('Neighborhood')['LotFrontage'].transform(
+    lambda x: x.fillna(x.median())
+)
+test_df['LotFrontage'] = test_df.groupby('Neighborhood')['LotFrontage'].transform(
+    lambda x: x.fillna(x.median())
+)
+
+# Fallback: если в каком-то районе нет данных - общая медиана train
+lot_frontage_median = train_df['LotFrontage'].median()
+train_df['LotFrontage'] = train_df['LotFrontage'].fillna(lot_frontage_median)
+test_df['LotFrontage'] = test_df['LotFrontage'].fillna(lot_frontage_median)
+
+# ОСТАВШИЕСЯ ПРОПУСКИ → МОДА / МЕДИАНА
+
+
+# Для категориальных мода из train
+for col in train_df.select_dtypes(include=['object']).columns:
+    if train_df[col].isnull().sum() > 0:
+        mode_value = train_df[col].mode()[0]
+        train_df[col] = train_df[col].fillna(mode_value)
+        test_df[col] = test_df[col].fillna(mode_value)
+
+# Для числовых - медиана из train
+for col in train_df.select_dtypes(include=[np.number]).columns:
+    if train_df[col].isnull().sum() > 0:
+        median_value = train_df[col].median()
+        train_df[col] = train_df[col].fillna(median_value)
+        test_df[col] = test_df[col].fillna(median_value)
+
+# Финальная проверка
+print("\n" + "=" * 60)
+print("ИТОГОВАЯ ПРОВЕРКА:")
+print("=" * 60)
+print(f"Пропусков в train: {train_df.isnull().sum().sum()}")
+print(f"Пропусков в test:  {test_df.isnull().sum().sum()}")
+print("Все пропуски обработаны")
+
+# %% [markdown]
+# ** Обработка выбросов**
+#
+# Метод IQR + доменные знания из Kaggle: удаляем дома с `GrLivArea > 4000` и `SalePrice < $500 000` это аномалии (большой дом по низкой цене). Удаляем **только из train**, test не трогаем, иначе утечка.
+
+# %%
+
+#ВИЗУАЛИЗАЦИЯ ВЫБРОСОВ ДО
+fig, axes = plt.subplots(1, 2, figsize=(16, 6))
+
+#График ДО удаления
+sns.scatterplot(data=train_df, x='GrLivArea', y='SalePrice',
+                ax=axes[0], alpha=0.5, color='#e74c3c')
+axes[0].set_title('ДО удаления выбросов', fontsize=14)
+axes[0].set_xlabel('GrLivArea (жилая площадь, кв. футы)')
+axes[0].set_ylabel('SalePrice ($)')
+
+# ГРАНИЦЫ IQR ДЛЯ GrLivArea
+Q1 = train_df['GrLivArea'].quantile(0.25)
+Q3 = train_df['GrLivArea'].quantile(0.75)
+IQR = Q3 - Q1
+lower_bound = Q1 - 1.5 * IQR
+upper_bound = Q3 + 1.5 * IQR
+
+print("=" * 60)
+print("ГРАНИЦЫ IQR ДЛЯ GrLivArea:")
+print("=" * 60)
+print(f"Q1: {Q1:.2f}")
+print(f"Q3: {Q3:.2f}")
+print(f"IQR: {IQR:.2f}")
+print(f"Нижняя граница: {lower_bound:.2f}")
+print(f"Верхняя граница: {upper_bound:.2f}")
+
+
+
+#УДАЛЕНИЕ ВЫБРОСОВ ПО ДОМЕННЫМ ЗНАНИЯМ
+
+
+initial_len = len(train_df)
+print(f"\nСтрок ДО удаления: {initial_len}")
+
+# Известно из Kaggle: дома с GrLivArea > 4000 и SalePrice < $500k  аномалии
+train_df = train_df[
+    (train_df['GrLivArea'] < 4000) &
+    (train_df['SalePrice'] < 500000)
+]
+
+removed = initial_len - len(train_df)
+print(f"Удалено строк: {removed}")
+print(f"Строк ПОСЛЕ удаления: {len(train_df)}")
+
+# График ПОСЛЕ
+sns.scatterplot(data=train_df, x='GrLivArea', y='SalePrice',
+                ax=axes[1], alpha=0.5, color='#2ecc71')
+axes[1].set_title('ПОСЛЕ удаления выбросов', fontsize=14)
+axes[1].set_xlabel('GrLivArea (жилая площадь, кв. футы)')
+axes[1].set_ylabel('SalePrice ($)')
+
+plt.tight_layout()
+plt.show()
+
+
+# %% [markdown]
+# **Feature Engineering**
+#
+# Создаём новые признаки из доменных знаний:
+# - **Агрегаты:** `TotalSF`, `TotalBath`, `TotalPorch`
+# - **Возрастные:** `HouseAge`, `RemodAge`, `IsRemodeled`, `IsNew`
+# - **Бинарные:** `HasPool`, `Has2ndFloor`, `HasGarage`, `HasBsmt`, `HasFireplace`, `IsGoodQuality`
+# - **Взаимодействия:** `OverallQual_TotalSF`, `Qual_Age`, `OverallScore`
+
+# %%
+# АГРЕГАТЫ
+for df in [train_df, test_df]:
+    # Общая площадь: подвал + 1-й этаж + 2-й этаж
+    df['TotalSF'] = df['TotalBsmtSF'] + df['1stFlrSF'] + df['2ndFlrSF']
+
+    # Общее число ванных: полные + 0.5×половинные (включая подвальные)
+    df['TotalBath'] = (
+        df['FullBath'] + 0.5 * df['HalfBath'] +
+        df['BsmtFullBath'] + 0.5 * df['BsmtHalfBath']
+    )
+
+    # Общая площадь крыльца
+    df['TotalPorch'] = (
+        df['OpenPorchSF'] + df['EnclosedPorch'] + df['3SsnPorch'] +
+        df['ScreenPorch'] + df['WoodDeckSF']
+    )
+
+#ВОЗРАСТНЫЕ ПРИЗНАКИ
+for df in [train_df, test_df]:
+    # Возраст дома на момент продажи
+    df['HouseAge'] = df['YrSold'] - df['YearBuilt']
+    # Возраст последней реконструкции
+    df['RemodAge'] = df['YrSold'] - df['YearRemodAdd']
+    # Был ли дом реконструирован (1 = да)
+    df['IsRemodeled'] = (df['YearRemodAdd'] != df['YearBuilt']).astype(int)
+    # Новостройка (1 = продан в год постройки)
+    df['IsNew'] = (df['YrSold'] == df['YearBuilt']).astype(int)
+
+#БИНАРНЫЕ ПРИЗНАКИ
+for df in [train_df, test_df]:
+    df['HasPool'] = (df['PoolArea'] > 0).astype(int)
+    df['Has2ndFloor'] = (df['2ndFlrSF'] > 0).astype(int)
+    df['HasGarage'] = (df['GarageArea'] > 0).astype(int)
+    df['HasBsmt'] = (df['TotalBsmtSF'] > 0).astype(int)
+    df['HasFireplace'] = (df['Fireplaces'] > 0).astype(int)
+    # Хорошее качество: OverallQual >= 7
+    df['IsGoodQuality'] = (df['OverallQual'] >= 7).astype(int)
+
+# ВЗАИМОДЕЙСТВИЯ
+
+for df in [train_df, test_df]:
+    # Качество × Площадь - сильный композитный предиктор
+    df['OverallQual_TotalSF'] = df['OverallQual'] * df['TotalSF']
+    # Качество / Возраст (+1, чтобы избежать деления на 0)
+    df['Qual_Age'] = df['OverallQual'] / (df['HouseAge'] + 1)
+    # Композитная "оценка" дома
+    df['OverallScore'] = (
+        df['OverallQual'] * 2 +
+        df['OverallCond'] * 1 +
+        df['TotalBath'] * 1.5 +
+        df['Fireplaces'] * 1
+    )
+
+# %% [markdown]
+#  **Кодирование порядковых признаков (Label Encoding)**
+#
+# Порядковые категории кодируем численно **с сохранением порядка**: `Ex > Gd > TA > Fa > Po > None` → 5…0. Порядок важен: `Ex` (5) должно быть больше `Gd` (4), иначе модель не уловит разницу.
+
+# %%
+
+# КАЧЕСТВО (6-уровневая шкала)
+qual_map = {'None': 0, 'Po': 1, 'Fa': 2, 'TA': 3, 'Gd': 4, 'Ex': 5}
+qual_cols = [
+    'ExterQual', 'ExterCond', 'BsmtQual', 'BsmtCond', 'HeatingQC',
+    'KitchenQual', 'FireplaceQu', 'GarageQual', 'GarageCond', 'PoolQC',
+]
+
+for col in qual_cols:
+    train_df[col] = train_df[col].map(qual_map)
+    test_df[col] = test_df[col].map(qual_map)
+
+#  BsmtExposure: None < No < Mn < Av < Gd 
+bsmt_exp_map = {'None': 0, 'No': 1, 'Mn': 2, 'Av': 3, 'Gd': 4}
+train_df['BsmtExposure'] = train_df['BsmtExposure'].map(bsmt_exp_map)
+test_df['BsmtExposure'] = test_df['BsmtExposure'].map(bsmt_exp_map)
+
+# BsmtFinType1/2: 7 уровней 
+bsmt_fin_map = {
+    'None': 0, 'Unf': 1, 'LwQ': 2, 'Rec': 3, 'BLQ': 4, 'ALQ': 5, 'GLQ': 6
+}
+for col in ['BsmtFinType1', 'BsmtFinType2']:
+    train_df[col] = train_df[col].map(bsmt_fin_map)
+    test_df[col] = test_df[col].map(bsmt_fin_map)
+
+#  GarageFinish: 4 уровня 
+garage_fin_map = {'None': 0, 'Unf': 1, 'RFn': 2, 'Fin': 3}
+train_df['GarageFinish'] = train_df['GarageFinish'].map(garage_fin_map)
+test_df['GarageFinish'] = test_df['GarageFinish'].map(garage_fin_map)
+
+# Functional: 8 уровней 
+func_map = {'Sal': 0, 'Sev': 1, 'Maj2': 2, 'Maj1': 3,
+            'Mod': 4, 'Min2': 5, 'Min1': 6, 'Typ': 7}
+train_df['Functional'] = train_df['Functional'].map(func_map)
+test_df['Functional'] = test_df['Functional'].map(func_map)
+
+# LandSlope: 3 уровня
+slope_map = {'Gtl': 0, 'Mod': 1, 'Sev': 2}
+train_df['LandSlope'] = train_df['LandSlope'].map(slope_map)
+test_df['LandSlope'] = test_df['LandSlope'].map(slope_map)
+
+# LotShape: 4 уровня 
+shape_map = {'Reg': 0, 'IR1': 1, 'IR2': 2, 'IR3': 3}
+train_df['LotShape'] = train_df['LotShape'].map(shape_map)
+test_df['LotShape'] = test_df['LotShape'].map(shape_map)
+
+# PavedDrive: 3 уровня 
+paved_map = {'N': 0, 'P': 1, 'Y': 2}
+train_df['PavedDrive'] = train_df['PavedDrive'].map(paved_map)
+test_df['PavedDrive'] = test_df['PavedDrive'].map(paved_map)
+
+# CentralAir: бинарный 
+train_df['CentralAir'] = (train_df['CentralAir'] == 'Y').astype(int)
+test_df['CentralAir'] = (test_df['CentralAir'] == 'Y').astype(int)
+
+print("Все порядковые признаки закодированы численно")
+
+# %% [markdown]
+# **One-Hot Encoding номинальных признаков**
+#
+# Номинальные категории (`Neighborhood`, `MSZoning`, `SaleType`, …) не имеют порядка, кодируем через One-Hot с `drop_first=True`. Train и test обрабатываем **вместе**, иначе наборы колонок разойдутся.
+
+# %%
+# ONE-HOT НОМИНАЛЬНЫХ ПРИЗНАКОВ
+
+# Список номинальных признаков (без порядка) + Electrical
+nominal_cols = [
+    'MSZoning', 'Street', 'Alley', 'LandContour', 'Utilities',
+    'LotConfig', 'Neighborhood', 'Condition1', 'Condition2',
+    'BldgType', 'HouseStyle', 'RoofStyle', 'RoofMatl',
+    'Exterior1st', 'Exterior2nd', 'MasVnrType', 'Foundation',
+    'Heating', 'GarageType', 'MiscFeature', 'Fence',
+    'SaleType', 'SaleCondition', 'Electrical'   # ← добавили Electrical
+]
+
+print(f"Всего номинальных столбцов: {len(nominal_cols)}")
+
+# Запоминаем длину train ДО объединения
+train_len = len(train_df)
+
+# Объединяем train и test — чтобы One-Hot создал одинаковые колонки
+combined = pd.concat([train_df, test_df], axis=0, ignore_index=True)
+
+# One-Hot Encoding
+combined = pd.get_dummies(
+    combined,
+    columns=nominal_cols,
+    drop_first=True
+)
+
+# Возвращаем train и test
+train_df = combined.iloc[:train_len].copy()
+test_df = combined.iloc[train_len:].reset_index(drop=True).copy()
+
+# Приводим bool-колонки к int (get_dummies создаёт bool, select_dtypes не считает их числовыми)
+bool_cols = train_df.select_dtypes(include=['bool']).columns.tolist()
+train_df[bool_cols] = train_df[bool_cols].astype(int)
+test_df[bool_cols] = test_df[bool_cols].astype(int)
+print(f"Конвертировано {len(bool_cols)} bool-колонок в int")
+
+# Проверка размеров
+print("\n" + "=" * 60)
+print("ПОСЛЕ ONE-HOT:")
+print("=" * 60)
+print(f"Train: {train_df.shape}")
+print(f"Test:  {test_df.shape}")
+
+# Проверка на нечисловые столбцы
+non_numeric = train_df.select_dtypes(exclude=[np.number]).columns.tolist()
+
+if len(non_numeric) == 0:
+    print("Все признаки числовые можно строить модели!")
+else:
+    print(f"Остались нечисловые столбцы: {non_numeric}")
+
+# %% [markdown]
+# 6️⃣ Построение и обучение моделей
+# Что сделать:
+# Обучить минимум 4 модели для сравнения:
+# Обязательные модели:
+# Linear Regression (базовая)
+# Ridge (L2-регуляризация)
+# Lasso (L1-регуляризация)
+# ElasticNet (комбинация)
+#
+# | Модель | Параметры | Масштабирование | Время обучения |
+# |--------|-----------|-----------------|----------------|
+# | Linear Regression |  (OLS, без регуляризации) | ✅ Да | 0.032 сек |
+# | Ridge | alpha=1.0 | ✅ Да | 0.011 сек |
+# | Lasso | alpha=0.0005, max_iter=10000 | ✅ Да | 0.103 сек |
+# | ElasticNet | alpha=0.001, l1_ratio=0.5, max_iter=10000 | ✅ Да | 0.100 сек |
+#
+# **Почему эти модели:**
+#
+# - **Linear Regression** базовая модель без регуляризации, служит baseline для сравнения. Показывает «потолок» качества линейной модели на наших признаках.
+# - **Ridge (L2)** уменьшает веса при мультиколлинеарности. У нас 220+ признаков, многие коррелируют (например, `GarageCars` ↔ `GarageArea`, r=0.88) - Ridge стабилизирует коэффициенты, не обнуляя их.
+# - **Lasso (L1)** обнуляет неинформативные признаки → автоматический отбор признаков (feature selection). После обучения можно посмотреть, сколько коэффициентов стало 0.
+# - **ElasticNet** компромисс L1 и L2. Полезен, когда признаки коррелируют (Lasso в этом случае выбирает один случайно), а `l1_ratio` балансирует между отбором и стабилизацией.
+#
+# **Почему масштабирование обязательно:** `GrLivArea` (0-5000) и `LotArea` (0-200000) на порядки больше, чем `OverallQual` (1-10). Без `StandardScaler` регуляризация штрафует признаки неравномерно - `LotArea` «перевесит» остальные.
+#
+# **Наблюдение по времени:** LR и Ridge обучаются почти мгновенно (~0.01–0.03 с), Lasso и ElasticNet - в 10 раз дольше (~0.10 с), потому что используют итеративную координатную оптимизацию (а не аналитическое решение, как OLS). На 1449 строках и 221 признаке это всё равно < 0.2 сек.
+
+# %%
+# Импорт time для замера времени обучения
+import time
+# Импорт моделей регрессии
+from sklearn.linear_model import LinearRegression, Ridge, Lasso, ElasticNet
+# Импорт функции разделения на train/test
+from sklearn.model_selection import train_test_split
+# Импорт StandardScaler для масштабирования признаков
+from sklearn.preprocessing import StandardScaler
+
+# 1.ВЫБОР ПРИЗНАКОВ
+
+# Все признаки, кроме Id, SalePrice, SalePrice_log
+feature_cols = [col for col in train_df.columns
+                if col not in ['Id', 'SalePrice', 'SalePrice_log']]
+
+# Матрица признаков
+X = train_df[feature_cols]
+# Вектор целевой (лог-трансформированной)
+y = train_df['SalePrice_log']
+
+# Проверка размеров: X (1449, 221), y (1449,)
+print(f"X: {X.shape} | y: {y.shape} | Признаков: {len(feature_cols)}")
+
+# 2. РАЗДЕЛЕНИЕ НА TRAIN/TEST
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y,
+    test_size=0.2,        # 20% в test
+    random_state=42       # воспроизводимость
+)
+
+print(f"Train: X={X_train.shape}, y={y_train.shape}")
+print(f"Test:  X={X_test.shape},  y={y_test.shape}")
+
+# 3. МАСШТАБИРОВАНИЕ (StandardScaler)
+
+# Создаём scaler
+scaler = StandardScaler()
+
+# fit_transform на train - вычисляет mean/std и масштабирует
+X_train_scaled = scaler.fit_transform(X_train)
+# transform на test — использует mean/std ИЗ TRAIN (без утечки)
+X_test_scaled = scaler.transform(X_test)
+
+print(f"\n Масштабирование выполнено")
+print(f"   mean X_train_scaled: {X_train_scaled.mean():.6f} (≈0)")
+print(f"   std  X_train_scaled: {X_train_scaled.std():.6f} (≈1)")
+
+# %%
+# 4. LINEAR REGRESSION (OLS)
+# Засекаем время
+start = time.time()
+# Создаём модель без регуляризации
+lr_model = LinearRegression()
+# Обучаем на масштабированных данных
+lr_model.fit(X_train_scaled, y_train)
+# Время обучения
+lr_time = time.time() - start
+print(f"⏱️ Время обучения Linear Regression: {lr_time:.3f} секунд")
+
+# 5. RIDGE (L2-регуляризация)
+
+# Засекаем время
+start = time.time()
+# Ridge: alpha=1.0  сила L2-регуляризации
+ridge_model = Ridge(alpha=1.0, random_state=42)
+# Обучаем
+ridge_model.fit(X_train_scaled, y_train)
+# Время обучения
+ridge_time = time.time() - start
+print(f"⏱️ Время обучения Ridge: {ridge_time:.3f} секунд")
+
+# 6. LASSO (L1-регуляризация)
+
+# Засекаем время
+start = time.time()
+# Lasso: alpha=0.0005, max_iter=10000 — для сходимости
+lasso_model = Lasso(alpha=0.0005, max_iter=10000, random_state=42)
+# Обучаем
+lasso_model.fit(X_train_scaled, y_train)
+# Время обучения
+lasso_time = time.time() - start
+print(f"⏱️ Время обучения Lasso: {lasso_time:.3f} секунд")
+
+# 7. ELASTICNET (L1 + L2)
+
+# Засекаем время
+start = time.time()
+# ElasticNet: alpha=0.001, l1_ratio=0.5 — баланс L1/L2
+enet_model = ElasticNet(alpha=0.001, l1_ratio=0.5, max_iter=10000, random_state=42)
+# Обучаем
+enet_model.fit(X_train_scaled, y_train)
+# Время обучения
+enet_time = time.time() - start
+print(f"⏱️ Время обучения ElasticNet: {enet_time:.3f} секунд")
+
+# %% [markdown]
+# 7️⃣ Оценка качества
+# Что сделать:
+# **1)Рассчитать метрики для каждой модели**
+# **2)Построить график предсказаний**
+# **3)Проанализировать остатки**
+# **4)Markdown-анализ:**
+#
+# ## Оценка качества
+#
+# | Модель | RMSE (log) | MAE (log) | R² | RMSE ($) |
+# |--------|-----------|-----------|-----|---------|
+# | Linear Regression | 0.1256 | 0.0897 | 0.8936 | $22 787 |
+# | Ridge | 0.1251 | 0.0894 | 0.8945 | $22 717 |
+# | **Lasso** | **0.1222** | **0.0852** | **0.8993** | **$22 008** |
+# | ElasticNet | 0.1223 | 0.0852 | 0.8991 | $21 982 |
+#
+# **Анализ:**
+#
+# - **Лучшая модель по R²: Lasso** (R² = 0.8993, RMSE_log = 0.1222). Разница с ElasticNet минимальна (0.0002), но Lasso проще один гиперпараметр вместо двух.
+# - **Lasso обнулил 44 признака из 220** автоматический отбор признаков. Осталось 176 значимых. Это полезно: убирает шумовые признаки (редкие категории `Neighborhood`, `Exterior1st` и т.п.) и снижает риск переобучения.
+# - **Ridge стабильнее Lasso при мультиколлинеарности** не зануляет коэффициенты, а «сжимает» их. R² у Ridge (0.8945) чуть ниже Lasso, но если данные содержат сильно коррелирующие признаки (у нас 221 колонка после One-Hot), Ridge даёт более устойчивые веса.
+# - **Linear Regression** baseline: R² = 0.8936. Отставание от Lasso всего 0.006, значит регуляризация даёт **небольшой, но стабильный прирост** (~0.6% R²). Это говорит о том, что данные хорошо обусловлены, и основная работа сделана в препроцессинге (FE + логарифмирование), а не в регуляризации.
+# - **RMSE в долларах:** ~$22 000 средняя ошибка предсказания. Для домов $100k-300k это **7-20% от цены**, приемлемо. Для дорогих домов ($400k+) ошибка выше.
+# - **Остатки:**
+#   - **Среднее ≈ -$1 414** небольшое смещение в сторону занижения цены (модель слегка недооценивает). Не критично, но говорит о лёгкой асимметрии.
+#   - **Std ≈ $22 001** разброс остатков совпадает с RMSE, что логично.
+#   - **Min -$119 754, Max +$80 537** есть выбросы в обе стороны. Отрицательные (недооценка) больше по модулю — модель **систематически занижает цену дорогих домов**. Это ожидаемо: в train всего 9 домов >$500k, модель их «недоучила».
+
+# %%
+# Импорт метрик регрессии
+from sklearn.metrics import mean_squared_error, mean_absolute_error, r2_score
+
+# Функция оценки модели по шаблону задания
+def evaluate_model(model, X_test, y_test, model_name):
+    # Предсказание в log-пространстве
+    y_pred_log = model.predict(X_test)
+
+    # Обратное преобразование в доллары
+    y_pred_real = np.expm1(y_pred_log)
+    y_test_real = np.expm1(y_test)
+
+    # Метрики в log-пространстве
+    rmse_log = np.sqrt(mean_squared_error(y_test, y_pred_log))
+    mae_log = mean_absolute_error(y_test, y_pred_log)
+    r2_log = r2_score(y_test, y_pred_log)
+
+    # Метрики в долларах
+    rmse_real = np.sqrt(mean_squared_error(y_test_real, y_pred_real))
+
+    # Вывод по каждой модели
+    print(f"\n{model_name}:")
+    print(f"  RMSE (log): {rmse_log:.4f}")
+    print(f"  MAE (log):  {mae_log:.4f}")
+    print(f"  R²:         {r2_log:.4f}")
+    print(f"  RMSE ($):   ${rmse_real:,.0f}")
+
+    # Возвращаем метрики для сводной таблицы
+    return {
+        'Модель': model_name,
+        'RMSE_log': rmse_log,
+        'MAE_log': mae_log,
+        'R2_log': r2_log,
+        'RMSE_$': rmse_real,
+    }
+
+# Оцениваем все 4 модели
+metrics_list = [
+    evaluate_model(lr_model,    X_test_scaled, y_test, 'Linear Regression'),
+    evaluate_model(ridge_model, X_test_scaled, y_test, 'Ridge'),
+    evaluate_model(lasso_model, X_test_scaled, y_test, 'Lasso'),
+    evaluate_model(enet_model,  X_test_scaled, y_test, 'ElasticNet'),
+]
+
+# Сводная таблица
+metrics_df = pd.DataFrame(metrics_list).round(4)
+print("\n" + "=" * 60)
+print("СВОДНАЯ ТАБЛИЦА МЕТРИК:")
+print("=" * 60)
+print(metrics_df.to_string(index=False))
+
+# Определяем лучшую модель по R² (log)
+best_idx = metrics_df['R2_log'].idxmax()
+best_name = metrics_df.loc[best_idx, 'Модель']
+print(f"\n🏆 Лучшая модель по R²: {best_name}")
+
+# %%
+# Словарь «имя модели → объект модели»
+best_models_map = {
+    'Linear Regression': lr_model,
+    'Ridge': ridge_model,
+    'Lasso': lasso_model,
+    'ElasticNet': enet_model,
+}
+
+# Выбираем лучшую модель по имени из предыдущей ячейки
+best_model = best_models_map[best_name]
+print(f"Лучшая модель: {best_name}")
+
+# Считаем, сколько коэффициентов обнулил Lasso (feature selection)
+n_zero_lasso = (lasso_model.coef_ == 0).sum()
+n_total_lasso = len(lasso_model.coef_)
+print(f"\nLasso обнулил: {n_zero_lasso} из {n_total_lasso} признаков")
+print(f"Осталось значимых: {n_total_lasso - n_zero_lasso}")
+
+# %%
+# Предсказания лучшей модели в долларах
+y_pred_best = np.expm1(best_model.predict(X_test_scaled))
+y_test_real = np.expm1(y_test)
+
+# График
+plt.figure(figsize=(9, 9))
+plt.scatter(y_test_real, y_pred_best, alpha=0.5, color='#00d4ff', s=20)
+# Диагональ идеального предсказания
+plt.plot([y_test_real.min(), y_test_real.max()],
+         [y_test_real.min(), y_test_real.max()], 'r--', lw=2, label='Идеальное предсказание')
+plt.xlabel('Реальные цены ($)')
+plt.ylabel('Предсказанные цены ($)')
+plt.title(f'Реальные vs Предсказанные — {best_name}', fontsize=14)
+plt.legend()
+plt.tight_layout()
+plt.show()
+
+# %%
+# Остатки: реальное - предсказанное
+residuals = y_test_real - y_pred_best
+
+# График остатков
+plt.figure(figsize=(10, 6))
+plt.scatter(y_pred_best, residuals, alpha=0.5, color='#ff006e', s=20)
+# Горизонтальная линия на 0
+plt.axhline(y=0, color='r', linestyle='--', lw=1)
+plt.xlabel('Предсказанные значения ($)')
+plt.ylabel('Остатки ($)')
+plt.title(f'Анализ остатков — {best_name}', fontsize=14)
+plt.tight_layout()
+plt.show()
+
+# Статистика остатков
+print(f"Среднее остатков: ${residuals.mean():,.0f}")
+print(f"Std остатков: ${residuals.std():,.0f}")
+print(f"Min остаток: ${residuals.min():,.0f}")
+print(f"Max остаток: ${residuals.max():,.0f}")
+
+# %%
+8️⃣ Интерпретация результатов
+Что сделать:
+**Коэффициенты линейных моделей**
+
+
+# %%
+# DataFrame с коэффициентами Ridge
+coefficients = pd.DataFrame({
+    'Feature': feature_cols,
+    'Coefficient': ridge_model.coef_
+}).sort_values('Coefficient', ascending=False)
+
+# Топ-20 положительных коэффициентов (повышают цену)
+plt.figure(figsize=(10, 8))
+top20 = coefficients.head(20)
+colors = ['#2ecc71' if c > 0 else '#e74c3c' for c in top20['Coefficient']]
+plt.barh(top20['Feature'], top20['Coefficient'], color=colors)
+plt.axvline(0, color='black', linewidth=0.8)
+plt.xlabel('Коэффициент')
+plt.title('ТОП-20 признаков (Ridge) — повышают цену')
+plt.gca().invert_yaxis()  # самая важная сверху
+plt.tight_layout()
+plt.show()
+
+# Топ-20 отрицательных коэффициентов (понижают цену)
+plt.figure(figsize=(10, 8))
+bot20 = coefficients.tail(20)
+colors = ['#2ecc71' if c > 0 else '#e74c3c' for c in bot20['Coefficient']]
+plt.barh(bot20['Feature'], bot20['Coefficient'], color=colors)
+plt.axvline(0, color='black', linewidth=0.8)
+plt.xlabel('Коэффициент')
+plt.title('ТОП-20 признаков (Ridge) — понижают цену')
+plt.gca().invert_yaxis()
+plt.tight_layout()
+plt.show()
+
+# Вывод таблицей
+print("ТОП-20 положительных (повышают цену):")
+print(coefficients.head(20)[['Feature', 'Coefficient']].to_string(index=False))
+print("\nТОП-20 отрицательных (понижают цену):")
+print(coefficients.tail(20)[['Feature', 'Coefficient']].to_string(index=False))
+
+# %%
+# Считаем, сколько коэффициентов обнулил Lasso
+n_zero = (lasso_model.coef_ == 0).sum()
+n_total = len(lasso_model.coef_)
+print(f"Lasso обнулил: {n_zero} из {n_total} признаков")
+print(f"Осталось значимых: {n_total - n_zero}")
+
+# DataFrame с коэффициентами Lasso
+lasso_coef = pd.DataFrame({
+    'Feature': feature_cols,
+    'Coefficient': lasso_model.coef_
+})
+
+# Только значимые (не обнулённые)
+non_zero = lasso_coef[lasso_coef['Coefficient'] != 0]
+
+# ТОП-15 положительных
+print("\nТОП-15 значимых положительных (Lasso):")
+print(non_zero.sort_values('Coefficient', ascending=False).head(15).to_string(index=False))
+
+# ТОП-15 отрицательных
+print("\nТОП-15 значимых отрицательных (Lasso):")
+print(non_zero.sort_values('Coefficient', ascending=True).head(15).to_string(index=False))
+
+# Визуализация обнулённых
+plt.figure(figsize=(10, 4))
+plt.bar(['Обнулено', 'Осталось значимых'], [n_zero, n_total - n_zero],
+        color=['#e74c3c', '#2ecc71'])
+plt.title(f'Lasso: {n_zero} из {n_total} признаков обнулено')
+plt.ylabel('Количество признаков')
+for i, v in enumerate([n_zero, n_total - n_zero]):
+    plt.text(i, v + 2, str(v), ha='center', fontweight='bold')
+plt.tight_layout()
+plt.show()
+
+# %%
+# Инсайт 1: OverallQual 
+print("=" * 60)
+print("ИНСАЙТ 1: Качество дома (OverallQual)")
+print("=" * 60)
+qual_price = train_df.groupby('OverallQual')['SalePrice'].agg(['mean', 'median', 'count'])
+print(qual_price.round(0).to_string())
+
+# Инсайт 2: GrLivArea
+print("\n" + "=" * 60)
+print("ИНСАЙТ 2: Жилая площадь (GrLivArea)")
+print("=" * 60)
+# Разбиваем на 4 группы по площади
+train_df['AreaGroup'] = pd.qcut(train_df['GrLivArea'], q=4,
+                                  labels=['малая', 'средняя', 'большая', 'очень большая'])
+area_price = train_df.groupby('AreaGroup', observed=True)['SalePrice'].agg(['mean', 'median', 'count'])
+print(area_price.round(0).to_string())
+
+# Инсайт 3: Бассейн
+print("\n" + "=" * 60)
+print("ИНСАЙТ 3: Наличие бассейна (HasPool)")
+print("=" * 60)
+pool_price = train_df.groupby('HasPool')['SalePrice'].agg(['mean', 'median', 'count'])
+print(pool_price.round(0).to_string())
+
+# Инсайт 4: Гараж 
+print("\n" + "=" * 60)
+print("ИНСАЙТ 4: Вместимость гаража (GarageCars)")
+print("=" * 60)
+garage_price = train_df.groupby('GarageCars')['SalePrice'].agg(['mean', 'count'])
+print(garage_price.round(0).to_string())
+
+# Инсайт 5: Топ-5 районов по средней цене
+print("\n" + "=" * 60)
+print("ИНСАЙТ 5: Топ-5 самых дорогих районов (Neighborhood)")
+print("=" * 60)
+# Neighborhood после One-Hot закодирован, берём исходный из train
+if 'Neighborhood' not in train_df.columns:
+    print("(Neighborhood закодирован One-Hot, берём из исходного датасета)")
+    # Загружаем исходный, чтобы сгруппировать по названию
+    _tmp = pd.read_csv("Data/train.csv")
+    _tmp['SalePrice_log'] = np.log1p(_tmp['SalePrice'])
+    top_neigh = _tmp.groupby('Neighborhood')['SalePrice'].agg(['mean', 'count']).sort_values('mean', ascending=False)
+    print(top_neigh.head(10).round(0).to_string())
+else:
+    top_neigh = train_df.groupby('Neighborhood')['SalePrice'].agg(['mean', 'count']).sort_values('mean', ascending=False)
+    print(top_neigh.head(10).round(0).to_string())
+
+
+# %% [markdown]
+# ## Интерпретация
+#
+# ### Топ-5 признаков, повышающих цену (Lasso)
+#
+# По значимым ненулевым коэффициентам (все 220 признаков стандартизованы):
+#
+# 1. **GrLivArea** (+0.081) жилая площадь над землёй
+# 2. **TotalSF** (+0.074) общая площадь (подвал + 1-й + 2-й этаж)
+# 3. **MSZoning_RL** (+0.073) зонирование Residential Low Density (большинство домов)
+# 4. **OverallScore** (+0.064) композитная «оценка дома» из Feature Engineering
+# 5. **MSZoning_RM** (+0.055) Residential Medium Density
+#
+# ### Топ-5 признаков, понижающих цену (Lasso)
+#
+# 1. **HouseAge** (-0.047) — возраст дома (чем старше, тем дешевле)
+# 2. **RemodAge** (-0.017) — давность реконструкции
+# 3. **Neighborhood_MeadowV** (-0.013) неблагополучный район
+# 4. **Exterior1st_Wd Sdng** (-0.012) деревянная обшивка (признак старых домов)
+# 5. **Heating_Grav** (-0.011) гравитационное отопление (устаревшее)
+#
+# ### Отбор признаков через Lasso
+#
+# Lasso обнулил **44 признака из 220**  осталось **176 значимых**. Это автоматический feature selection: редкие категории (`Neighborhood_Blueste`, `Condition2_PosN` и т.п.) с малым числом наблюдений занулены, чтобы модель не переобучалась на них. Ручной отбор 176 признаков занял бы часы — Lasso сделал это за 0.1 с.
+#
+# ### Бизнес-инсайты (по реальным данным)
+#
+# **1. Качество дома (OverallQual) главный драйвер цены**
+#
+# | OverallQual | Средняя цена | Кол-во |
+# |---|---|---|
+# | 1–2 | $50–52k | 5 |
+# | 3 | $87k | 20 |
+# | 4 | $108k | 116 |
+# | 5 | $134k | 397 |
+# | 6 | $162k | 374 |
+# | 7 | $208k | 319 |
+# | 8 | $273k | 167 |
+# | 9 | $347k | 39 |
+# | 10 | $406k | 12 |
+#
+# Каждый балл качества = **+30–60% к средней цене**. Переход с 5 на 10 — рост в **3 раза** ($134k → $406k).
+#
+# **2. Площадь второй по важности признак**
+#
+# | Квартиль GrLivArea | Средняя цена |
+# |---|---|
+# | малая (~1000 кв. футов) | $119k |
+# | средняя (~1400) | $153k |
+# | большая (~1800) | $195k |
+# | очень большая (~2300+) | $247k |
+#
+# Дома в верхнем квартиле стоят в **2 раза дороже** нижнего.
+#
+# **3. Бассейн редкий, но дорогой признак**
+#
+# | HasPool | Средняя | Кол-во |
+# |---|---|---|
+# | 0 (нет) | $178k | 1444 |
+# | 1 (есть) | $222k | **5** |
+#
+# ⚠️ **Осторожно с интерпретацией:** всего **5 домов с бассейном** в train статистически ненадёжно. Разница $44k может быть случайной, а не эффектом бассейна. Для реальных выводов нужно больше данных.
+#
+# **4. Гараж — сильный предиктор**
+#
+# | GarageCars | Средняя цена | Кол-во |
+# |---|---|---|
+# | 0 | $103k | 81 |
+# | 1 | $128k | 369 |
+# | 2 | $184k | 823 |
+# | 3 | **$295k** | 171 |
+# | 4 | $193k | **5** |
+#
+# 3-машинный гараж = **в 2.9 раза дороже** дома без гаража. Строка «4 машины» ($193k) артефакт: всего 5 домов, не показатель.
+#
+# **5. Район решает**
+#
+# | Район | Средняя цена |
+# |---|---|
+# | NoRidge | $335k |
+# | NridgHt | $316k |
+# | StoneBr | $310k |
+# | Timber | $242k |
+# | Veenker | $239k |
+# | ... | ... |
+# | MeadowV | ~$100k |
+# | IDOTRR | ~$100k |
+#
+# Дома в `NoRidge` стоят **в 3 раза дороже** домов в `MeadowV`/`IDOTRR` при прочих равных.
+#
+# **6. Возраст дома понижает цену**
+#
+# `HouseAge` (-0.047) самый сильный отрицательный коэффициент. Старые дома дешевле, даже после учёта качества и площади. `RemodAge` (-0.017) давно не ремонтировали → ниже цена.
+#
+# ### 🎯 Что это значит для бизнеса
+#
+# - **Для риелтора:** в первую очередь смотреть на `OverallQual`, `GrLivArea`, `Neighborhood`, `GarageCars`. Эти 4 признака объясняют большую часть дисперсии цены.
+# - **Для застройщика:** инвестиции в качество отделки и общую площадь окупаются сильнее, чем в бассейн (бассейнов мало, эффект нестабильный).
+# - **Для оценщика:** модель даёт RMSE ~$22k. Для домов $100–300k это 7-20% приемлемо для быстрой оценки. Для дорогих (>$400k) модель занижает цену (среднее остатков −$1.4k, но max недооценки −$120k) нужна ручная проверка.
+# - **Ограничение:** `HasPool` и `GarageCars=4` имеют очень мало наблюдений эти инсайты **нельзя использовать для решений** без дополнительных данных.
+
+# %% [markdown]
+# 9️⃣ Функция предсказания
+# Что сделать:
+# Реализовать функцию predict_price, которая принимает данные нового дома и возвращает предсказанную цену.
+# Обязательная демонстрация:
+# Тестовые примеры — минимум 5 домов с разными профилями:
+# Для каждого примера вывести:
+# Данные дома
+# Предсказание каждой модели
+# Цена в долларах
+# Интерактивный режим — через input() (опционально, для +баллов)
+# Баллы: 8
+#
+
+# %%
+# ФУНКЦИЯ ПРЕДСКАЗАНИЯ ЦЕНЫ ДОМА
+
+def predict_price(house_data, model, scaler, feature_cols):
+    # 1. Создаём DataFrame из одного объекта
+    X_new = pd.DataFrame([house_data])
+    # 2. Заполняем отсутствующие признаки нулями
+    for col in feature_cols:
+        if col not in X_new.columns:
+            X_new[col] = 0
+    # 3. Оставляем только нужные признаки в правильном порядке
+    X_new = X_new[feature_cols]
+    # 4. Масштабирование (тот же scaler!)
+    X_new_scaled = scaler.transform(X_new)
+    # 5. Предсказание в log-пространстве
+    y_pred_log = model.predict(X_new_scaled)[0]
+    # 6. Возврат в доллары через expm1 (обратное к log1p)
+    y_pred_real = np.expm1(y_pred_log)
+
+    return y_pred_real
+
+
+
+# %%
+# 5 ДЕМОНСТРАЦИОННЫХ ПРИМЕРОВ
+
+def make_house(extra: dict):
+    """Создаёт словарь дома: все признаки = 0, потом переопределяем из extra."""
+    base = {col: 0 for col in feature_cols}
+    base.update(extra)
+    return base
+
+# Пример 1: ДОРОГОЙ дом (новый, качественный)
+house_1 = make_house({
+    'OverallQual': 9, 'OverallCond': 8, 'GrLivArea': 2800, 'TotalSF': 4600,
+    'YearBuilt': 2015, 'YearRemodAdd': 2015, 'YrSold': 2010,
+    'GarageCars': 3, 'GarageArea': 800, 'FullBath': 3, 'HalfBath': 1,
+    'BsmtFullBath': 0, 'BsmtHalfBath': 0, 'BsmtFinSF1': 1800, 'TotalBsmtSF': 1800,
+    '1stFlrSF': 1800, '2ndFlrSF': 1000,
+    'Fireplaces': 2, 'TotRmsAbvGrd': 10,
+    'HasGarage': 1, 'Has2ndFloor': 1, 'HasBsmt': 1, 'HasFireplace': 1, 'HasPool': 0,
+    'IsGoodQuality': 1, 'IsRemodeled': 0, 'IsNew': 0,
+    'HouseAge': -5, 'RemodAge': -5,
+    'TotalBath': 3.5, 'TotalPorch': 150,
+    'OverallQual_TotalSF': 9*4600, 'Qual_Age': 9/6, 'OverallScore': 9*2+8*1+3.5*1.5+2,
+    'LotArea': 12000, 'LotFrontage': 90, 'MSSubClass': 60,
+    'MSZoning_RL': 1, 'Neighborhood_NridgHt': 1, 'SaleCondition_Normal': 1,
+    'KitchenQual': 4, 'ExterQual': 4, 'BsmtQual': 4, 'HeatingQC': 4,
+    'CentralAir': 1, 'PavedDrive': 2, 'Functional': 7, 'LandSlope': 0,
+})
+
+# Пример 2: СРЕДНИЙ дом 
+house_2 = make_house({
+    'OverallQual': 6, 'OverallCond': 5, 'GrLivArea': 1500, 'TotalSF': 2500,
+    'YearBuilt': 2000, 'YearRemodAdd': 2000, 'YrSold': 2010,
+    'GarageCars': 2, 'GarageArea': 500, 'FullBath': 2, 'HalfBath': 0,
+    'BsmtFullBath': 0, 'BsmtHalfBath': 0, 'BsmtFinSF1': 800, 'TotalBsmtSF': 1000,
+    '1stFlrSF': 1000, '2ndFlrSF': 500,
+    'Fireplaces': 1, 'TotRmsAbvGrd': 7,
+    'HasGarage': 1, 'Has2ndFloor': 1, 'HasBsmt': 1, 'HasFireplace': 1, 'HasPool': 0,
+    'IsGoodQuality': 0, 'IsRemodeled': 0, 'IsNew': 0,
+    'HouseAge': 10, 'RemodAge': 10,
+    'TotalBath': 2.0, 'TotalPorch': 100,
+    'OverallQual_TotalSF': 6*2500, 'Qual_Age': 6/11, 'OverallScore': 6*2+5*1+2.0*1.5+1,
+    'LotArea': 8000, 'LotFrontage': 70, 'MSSubClass': 50,
+    'MSZoning_RL': 1, 'Neighborhood_CollgCr': 1, 'SaleCondition_Normal': 1,
+    'KitchenQual': 3, 'ExterQual': 3, 'BsmtQual': 3, 'HeatingQC': 3,
+    'CentralAir': 1, 'PavedDrive': 2, 'Functional': 7, 'LandSlope': 0,
+})
+
+# Пример 3: ДЕШЁВЫЙ дом (старый, маленький) 
+house_3 = make_house({
+    'OverallQual': 4, 'OverallCond': 4, 'GrLivArea': 900, 'TotalSF': 1500,
+    'YearBuilt': 1950, 'YearRemodAdd': 1970, 'YrSold': 2010,
+    'GarageCars': 1, 'GarageArea': 250, 'FullBath': 1, 'HalfBath': 0,
+    'BsmtFullBath': 0, 'BsmtHalfBath': 0, 'BsmtFinSF1': 400, 'TotalBsmtSF': 600,
+    '1stFlrSF': 900, '2ndFlrSF': 0,
+    'Fireplaces': 0, 'TotRmsAbvGrd': 5,
+    'HasGarage': 1, 'Has2ndFloor': 0, 'HasBsmt': 1, 'HasFireplace': 0, 'HasPool': 0,
+    'IsGoodQuality': 0, 'IsRemodeled': 1, 'IsNew': 0,
+    'HouseAge': 60, 'RemodAge': 40,
+    'TotalBath': 1.0, 'TotalPorch': 50,
+    'OverallQual_TotalSF': 4*1500, 'Qual_Age': 4/61, 'OverallScore': 4*2+4*1+1.0*1.5,
+    'LotArea': 6000, 'LotFrontage': 50, 'MSSubClass': 30,
+    'MSZoning_RL': 1, 'Neighborhood_OldTown': 1, 'SaleCondition_Normal': 1,
+    'KitchenQual': 2, 'ExterQual': 2, 'BsmtQual': 2, 'HeatingQC': 3,
+    'CentralAir': 0, 'PavedDrive': 0, 'Functional': 7, 'LandSlope': 0,
+})
+
+# Пример 4: ЭЛИТНЫЙ дом (максимальное качество, большой)
+house_4 = make_house({
+    'OverallQual': 10, 'OverallCond': 9, 'GrLivArea': 4000, 'TotalSF': 6000,
+    'YearBuilt': 2018, 'YearRemodAdd': 2018, 'YrSold': 2010,
+    'GarageCars': 4, 'GarageArea': 1200, 'FullBath': 4, 'HalfBath': 1,
+    'BsmtFullBath': 1, 'BsmtHalfBath': 1, 'BsmtFinSF1': 2500, 'TotalBsmtSF': 2500,
+    '1stFlrSF': 2000, '2ndFlrSF': 2000,
+    'Fireplaces': 2, 'TotRmsAbvGrd': 13,
+    'HasGarage': 1, 'Has2ndFloor': 1, 'HasBsmt': 1, 'HasFireplace': 1, 'HasPool': 1,
+    'IsGoodQuality': 1, 'IsRemodeled': 0, 'IsNew': 0,
+    'HouseAge': -8, 'RemodAge': -8,
+    'TotalBath': 4.0, 'TotalPorch': 300,
+    'OverallQual_TotalSF': 10*6000, 'Qual_Age': 10/9, 'OverallScore': 10*2+9*1+4*1.5+2,
+    'LotArea': 20000, 'LotFrontage': 120, 'MSSubClass': 60,
+    'MSZoning_RL': 1, 'Neighborhood_NoRidge': 1, 'SaleCondition_Normal': 1,
+    'KitchenQual': 5, 'ExterQual': 5, 'BsmtQual': 5, 'HeatingQC': 5,
+    'CentralAir': 1, 'PavedDrive': 2, 'Functional': 7, 'LandSlope': 0,
+})
+
+# Пример 5: СРЕДНИЙ- дом (пограничный, чуть ниже среднего)
+house_5 = make_house({
+    'OverallQual': 5, 'OverallCond': 6, 'GrLivArea': 1200, 'TotalSF': 1800,
+    'YearBuilt': 1985, 'YearRemodAdd': 2000, 'YrSold': 2010,
+    'GarageCars': 1, 'GarageArea': 300, 'FullBath': 1, 'HalfBath': 1,
+    'BsmtFullBath': 0, 'BsmtHalfBath': 1, 'BsmtFinSF1': 500, 'TotalBsmtSF': 600,
+    '1stFlrSF': 1200, '2ndFlrSF': 0,
+    'Fireplaces': 1, 'TotRmsAbvGrd': 6,
+    'HasGarage': 1, 'Has2ndFloor': 0, 'HasBsmt': 1, 'HasFireplace': 1, 'HasPool': 0,
+    'IsGoodQuality': 0, 'IsRemodeled': 1, 'IsNew': 0,
+    'HouseAge': 25, 'RemodAge': 10,
+    'TotalBath': 1.5, 'TotalPorch': 80,
+    'OverallQual_TotalSF': 5*1800, 'Qual_Age': 5/26, 'OverallScore': 5*2+6*1+1.5*1.5+1,
+    'LotArea': 7000, 'LotFrontage': 60, 'MSSubClass': 40,
+    'MSZoning_RL': 1, 'Neighborhood_Edwards': 1, 'SaleCondition_Normal': 1,
+    'KitchenQual': 3, 'ExterQual': 3, 'BsmtQual': 3, 'HeatingQC': 3,
+    'CentralAir': 1, 'PavedDrive': 1, 'Functional': 7, 'LandSlope': 0,
+})
+
+
+# ПРЕДСКАЗАНИЯ ВСЕМИ МОДЕЛЯМИ
+houses = [
+    ("1. ДОРОГОЙ (2800 кв. футов, 2015 г., OverallQual=9)", house_1),
+    ("2. СРЕДНИЙ (1500 кв. футов, 2000 г., OverallQual=6)", house_2),
+    ("3. ДЕШЁВЫЙ (900 кв. футов, 1950 г., OverallQual=4)", house_3),
+    ("4. ЭЛИТНЫЙ (4000 кв. футов, 2018 г., OverallQual=10, бассейн)", house_4),
+    ("5. СРЕДНИЙ- (1200 кв. футов, 1985 г., OverallQual=5)", house_5),
+]
+
+models_dict = {
+    "LR":         lr_model,
+    "Ridge":      ridge_model,
+    "Lasso":      lasso_model,
+    "ElasticNet": enet_model,
+}
+
+for label, house in houses:
+    print("=" * 70)
+    print(label)
+    print("=" * 70)
+    print(f"  OverallQual={house['OverallQual']}, "
+          f"GrLivArea={house['GrLivArea']}, "
+          f"YearBuilt={house['YearBuilt']}, "
+          f"GarageCars={house['GarageCars']}")
+    for model_name, model in models_dict.items():
+        price = predict_price(house, model, scaler, feature_cols)
+        print(f"  {model_name:12s}: ${price:>10,.0f}")
+    print()
+
+# %% [markdown]
+# ### 📝 Результаты предсказаний
+#
+# | # | Профиль | OverallQual | GrLivArea | YearBuilt | LR | Ridge | **Lasso** | ElasticNet | Ожидание |
+# |---|---------|-------------|-----------|-----------|-----|-------|-----------|------------|----------|
+# | 1 | Дорогой | 9 | 2800 | 2015 | $196k | $244k | **$367k** | $367k | 💰 дорогой |
+# | 2 | Средний | 6 | 1500 | 2000 | $75k | $92k | **$135k** | $135k | 💵 средний |
+# | 3 | Дешёвый | 4 | 900 | 1950 | $37k | $45k | **$69k** | $69k | 💸 дешёвый |
+# | 4 | Элитный | 10 | 4000 | 2018 | $323k | $398k | **$647k** | $647k | 💎 элитный |
+# | 5 | Средний | 5 | 1200 | 1985 | $56k | $70k | **$104k** | $104k | 💵 средний− |
+#
+# **Анализ:**
+#
+# - **Порядок предсказаний соответствует ожиданиям:** элитный > дорогой > средний > средний > дешёвый. Модели верно ранжируют дома по цене.
+# - **LR и Ridge систематически занижают на 40–50%** относительно Lasso/ElasticNet. Причина **мультиколлинеарность**: 220 признаков, многие коррелируют (`GarageCars` ↔ `GarageArea` и т.п.). Без регуляризации OLS находит «дикие» веса с большими положительными и отрицательными коэффициентами, которые компенсируют друг друга на train, но плохо обобщают на новых домах.
+# - **Lasso и ElasticNet дают более реалистичные цены:**
+#   - Дорогой дом ($367k) близко к средней по OverallQual=9 ($347k из раздела 8).
+#   - Элитный дом ($647k) в диапазоне OverallQual=10 ($406k средняя, но у нас 4000 кв. футов + бассейн премия за размер).
+#   - Дешёвый дом ($69k) чуть ниже средней по OverallQual=4 ($108k), но логично: старый (1950 г.) и маленький (900 кв. футов).
+# - **Lasso и ElasticNet дают почти идентичные предсказания** (разница < $300) значит, `l1_ratio=0.5` в ElasticNet работает как чистый Lasso на этих данных.
+# - **Ridge «посередине»** между LR и Lasso L2-регуляризация уменьшает «дикость» весов, но не обнуляет шумовые признаки.
+#
+# **Вывод:** для финального предсказания используем **Lasso** лучшая модель по R² (0.8993 в разделе 7) и даёт адекватные цены. LR/DT оставляем для сравнения — они показывают, **зачем нужна регуляризация** при большом числе коррелирующих признаков.
+#
+# **Ограничения:**
+#
+# - **`HasPool=1`** в элитном примере модель видела всего **5 домов с бассейном** в train, предсказание `Lasso=$647k` может быть завышено (реальная цена такого дома, возможно, $500–550k).
+# - **`Neighborhood_NoRidge`** в элитном примере самый дорогой район ($335k средняя), это добавляет к цене.
+# - Для реального использования нужна **валидация входных данных**: `OverallQual ∈ [1,10]`, `GrLivArea > 0`, `YearBuilt ∈ [1870, 2020]`.
+
+# %% [markdown]
+# 🔟 Сохранение модели и вспомогательных объектов
+
+# %%
+# Импорт joblib для сохранения моделей
+import joblib
+# Импорт os для создания папок
+import os
+# Импорт json для сохранения метаданных
+import json
+# Импорт Path для работы с путями
+from pathlib import Path
+
+# Сохраняем 4 модели
+joblib.dump(lr_model,    'Models/lr_model.pkl')
+joblib.dump(ridge_model, 'Models/ridge_model.pkl')
+joblib.dump(lasso_model, 'Models/lasso_model.pkl')
+joblib.dump(enet_model,  'Models/enet_model.pkl')
+
+# Сохраняем лучшую модель отдельно (Lasso по R²=0.8993)
+joblib.dump(lasso_model, 'Models/best_model.pkl')
+
+# Сохраняем scaler 
+joblib.dump(scaler, 'Models/scaler.pkl')
+
+
+# %%
+# Сохраняем feature_cols в JSON порядок важен при инференсе
+with open('Models/feature_cols.json', 'w', encoding='utf-8') as f:
+    json.dump(feature_cols, f, ensure_ascii=False, indent=2)
+
+
+# %%
+# Функция: достать метрику модели из metrics_df по имени
+def get_metric(model_name, metric_col):
+    """Достаёт значение метрики из metrics_df."""
+    return float(metrics_df.loc[metrics_df['Модель'] == model_name, metric_col].iloc[0])
+
+# Собираем словарь метрик
+metrics = {
+    'dataset': 'House Prices - Advanced Regression Techniques',
+    'n_features': int(len(feature_cols)),
+    'n_train': int(len(X_train)),
+    'n_test': int(len(X_test)),
+    'models': {
+        'linear_regression': {
+            'rmse_log': get_metric('Linear Regression', 'RMSE_log'),
+            'mae_log':  get_metric('Linear Regression', 'MAE_log'),
+            'r2_log':   get_metric('Linear Regression', 'R2_log'),
+            'rmse_real': get_metric('Linear Regression', 'RMSE_$'),
+            'train_time_sec': float(lr_time),
+        },
+        'ridge': {
+            'alpha': 1.0,
+            'rmse_log': get_metric('Ridge', 'RMSE_log'),
+            'mae_log':  get_metric('Ridge', 'MAE_log'),
+            'r2_log':   get_metric('Ridge', 'R2_log'),
+            'rmse_real': get_metric('Ridge', 'RMSE_$'),
+            'train_time_sec': float(ridge_time),
+        },
+        'lasso': {
+            'alpha': 0.0005,
+            'rmse_log': get_metric('Lasso', 'RMSE_log'),
+            'mae_log':  get_metric('Lasso', 'MAE_log'),
+            'r2_log':   get_metric('Lasso', 'R2_log'),
+            'rmse_real': get_metric('Lasso', 'RMSE_$'),
+            'train_time_sec': float(lasso_time),
+            'n_features_selected': int(n_total - n_zero),
+            'n_features_dropped':  int(n_zero),
+        },
+        'elasticnet': {
+            'alpha': 0.001,
+            'l1_ratio': 0.5,
+            'rmse_log': get_metric('ElasticNet', 'RMSE_log'),
+            'mae_log':  get_metric('ElasticNet', 'MAE_log'),
+            'r2_log':   get_metric('ElasticNet', 'R2_log'),
+            'rmse_real': get_metric('ElasticNet', 'RMSE_$'),
+            'train_time_sec': float(enet_time),
+        },
+    },
+    'best_model': 'Lasso',
+    'target_transform': 'np.log1p (inverse: np.expm1)',
+    'random_state': 42,
+    'test_size': 0.2,
+}
+
+# Сохраняем в JSON
+with open('Models/metrics.json', 'w', encoding='utf-8') as f:
+    json.dump(metrics, f, ensure_ascii=False, indent=2)
+
+# %%
+# Список всех файлов в Models/
+print("=" * 60)
+print("ФАЙЛЫ В ПАПКЕ Models/:")
+print("=" * 60)
+
+for p in sorted(Path('Models').glob('*')):
+    if p.name == '.gitkeep':
+        continue
+    size_kb = p.stat().st_size / 1024
+    print(f"  📄 {p.name:25s}  {size_kb:>8.2f} KB")
+
+# %%
+# Проверяем, что сохранённая модель работает идентично
+lasso_loaded = joblib.load('Models/lasso_model.pkl')
+scaler_loaded = joblib.load('Models/scaler.pkl')
+
+# Загружаем метрики
+with open('Models/metrics.json', 'r', encoding='utf-8') as f:
+    metrics_loaded = json.load(f)
+
+# Сравниваем предсказания
+X_check = scaler_loaded.transform(X_test)
+pred_loaded = lasso_loaded.predict(X_check)
+pred_original = lasso_model.predict(X_test_scaled)
+
+# Проверяем совпадение
+match = (pred_loaded == pred_original).all()
+
+print(f"✅ Модель загружена, предсказания совпадают: {match}")
+print(f"   Best model: {metrics_loaded['best_model']}")
+print(f"   Признаков: {len(feature_cols)}")
+print(f"   R² Lasso: {metrics_loaded['models']['lasso']['r2_log']:.4f}")
+print(f"   Lasso обнулил: {metrics_loaded['models']['lasso']['n_features_dropped']} из {len(feature_cols)}")
+
+# %% [markdown]
+# ### 1️⃣1️⃣ Загрузка модели из репозитория и быстрый инференс
+#
+# **Что сделать:**
+#
+# Продемонстрировать, что модели можно **загрузить из репозитория** и использовать **без переобучения**.
+#
+# 1. **Получить raw-ссылку**:
+#    - Открыть модель в GitHub → кнопка **Raw** → скопировать URL
+#    - Формат: `https://raw.githubusercontent.com/username/ml-course-ivanov/main/module-2-house-prices/models/lasso_model.pkl`
+#
+# 3. **Проверка**: предсказать на 3 тестовых домах и сравнить с результатами из ячейки 9  **результаты должны совпадать**.
+#
+# 4. **Markdown-вывод**:
+#
+# **Проверка:** предсказания загруженной модели **совпадают** с исходными.
+#
+
+# %%
+# requests для скачивания файлов по URL
+import requests
+# BytesIO превращает байты в файловый объект (нужен joblib)
+from io import BytesIO
+# joblib для загрузки .pkl из байтового потока
+import joblib
+# json для чтения JSON-метаданных
+import json
+# pandas для сборки вектора признаков
+import pandas as pd
+# numpy для expm1
+import numpy as np
+
+# ⚠️ Базовый URL к папке модуля 2 в репозитории (raw-версия)
+# Замени anton220998/ml-course-yarcheev, если репозиторий называется иначе
+BASE_URL = "https://raw.githubusercontent.com/anton220998/ml-course-yarcheev/main/module-2-house-prices"
+
+print(f"BASE_URL: {BASE_URL}")
+
+
+# %%
+# Функция скачивает файл по URL и возвращает bytes
+def download_bytes(filename: str) -> bytes:
+    """Скачивает файл по raw-ссылке, проверяет статус."""
+    url = f"{BASE_URL}/{filename}"
+    r = requests.get(url)
+    # Если 404 файла нет на GitHub, выбрасываем понятную ошибку
+    if r.status_code != 200:
+        raise FileNotFoundError(
+            f"❌ {filename}: HTTP {r.status_code}. "
+            f"Проверь, что файл запушен на GitHub: {url}"
+        )
+    return r.content
+
+# Загружаем модель Lasso 
+lasso_loaded = joblib.load(BytesIO(download_bytes("Models/lasso_model.pkl")))
+
+# Загружаем scaler
+scaler_loaded = joblib.load(BytesIO(download_bytes("Models/scaler.pkl")))
+
+# Загружаем список признаков
+feature_cols_loaded = json.loads(download_bytes("Models/feature_cols.json").decode("utf-8"))
+
+# Загружаем метрики (для проверки)
+metrics_loaded = json.loads(download_bytes("Models/metrics.json").decode("utf-8"))
+
+
+# %%
+# Функция предсказания, использующая ЗАГРУЖЕННЫЕ объекты 
+def predict_price_remote(house_data, model, scaler, feature_cols):
+    """Предсказывает цену дома по загруженной модели."""
+    # DataFrame из одного объекта
+    X_new = pd.DataFrame([house_data])
+    # Заполняем отсутствующие признаки нулями
+    for col in feature_cols:
+        if col not in X_new.columns:
+            X_new[col] = 0
+    # Оставляем только нужные признаки в правильном порядке
+    X_new = X_new[feature_cols]
+    # Масштабирование тем же scaler'ом
+    X_new_scaled = scaler.transform(X_new)
+    # Предсказание в log + возврат в доллары
+    return np.expm1(model.predict(X_new_scaled)[0])
+
+
+# Берём 3 дома из примеров раздела 9
+test_houses = [
+    ("1. ДОРОГОЙ", house_1),
+    ("2. СРЕДНИЙ", house_2),
+    ("3. ЭЛИТНЫЙ", house_4),
+]
+
+print("=" * 70)
+print("СРАВНЕНИЕ: локальная Lasso vs загруженная из GitHub")
+print("=" * 70)
+
+for label, house in test_houses:
+    # Локальная модель (из раздела 6)
+    price_local = predict_price(house, lasso_model, scaler, feature_cols)
+    # Загруженная модель
+    price_remote = predict_price_remote(house, lasso_loaded, scaler_loaded, feature_cols_loaded)
+    # Проверка совпадения (разница < 1 цента)
+    match = abs(price_local - price_remote) < 0.01
+    print(f"\n{label}:")
+    print(f"  Локальная Lasso:      ${price_local:>10,.0f}")
+    print(f"  Загруженная из GitHub: ${price_remote:>10,.0f}")
+    print(f"  Совпадает: {'✅' if match else '❌'}")
+
+# %% [markdown]
+# ## 1️⃣2️⃣ Выводы
+#
+# **Что сделать:**
+#
+#
+# ### ✅ Что получилось
+#
+# - **Достигнутый R² на тестовой выборке: 0.8993** (Lasso) модель объясняет **~90% дисперсии цены**. Это хороший результат для линейных моделей на House Prices (baseline Kaggle ~0.85).
+# - **Лучшая модель: Lasso** (alpha=0.0005)
+#   - RMSE (log): **0.1222**
+#   - MAE (log): **0.0852**
+#   - R²: **0.8993**
+#   - RMSE ($): **$22 008**
+# - **Метрики всех 4 моделей:**
+#
+#   | Модель | RMSE (log) | R² | RMSE ($) | Время обучения |
+#   |--------|-----------|-----|---------|----------------|
+#   | Linear Regression | 0.1256 | 0.8936 | $22 787 | 0.032 сек |
+#   | Ridge (α=1.0) | 0.1251 | 0.8945 | $22 717 | 0.011 сек |
+#   | **Lasso (α=0.0005)** | **0.1222** | **0.8993** | **$22 008** | **0.103 сек** |
+#   | ElasticNet (α=0.001, l1_ratio=0.5) | 0.1223 | 0.8991 | $21 982 | 0.100 сек |
+#
+# - **Время обучения:** все модели < 0.15 сек на 1159 строках и 220 признаках. Lasso/ElasticNet дольше LR/Ridge в ~10 раз (итеративная координатная оптимизация вместо аналитического решения).
+# - **Ключевые инсайты из EDA:**
+#   - **OverallQual (качество дома) сильнейший предиктор:** каждый балл добавляет ~30-60% к средней цене. Переход с 5 на 10 рост в 3 раза ($134k → $406k).
+#   - **GrLivArea и TotalSF** второй по важности фактор: дома в верхнем квартиле площади стоят в 2 раза дороже нижнего.
+#   - **Neighborhood** решает: `NoRidge` ($335k) в 3 раза дороже `MeadowV` (~$100k) при прочих равных.
+#   - **Возраст дома (HouseAge)** самый сильный отрицательный коэффициент (-0.047 в Lasso): старые дома дешевле даже после учёта качества.
+#
+# ### ⚠️ Трудности
+#
+# - **19 столбцов с пропусками** пришлось разделить на 3 категории: смысловые (→ `"None"`), связанные с отсутствием объекта (→ `0`), случайные (→ медиана по `Neighborhood`). Ошибка в классификации привела бы к искажению (например, дом без гаража получил бы «средний гараж»).
+# - **Сильная скошенность целевой:** `SalePrice` имел `skew = 1.88`. Без `np.log1p` линейные модели давали R² ~0.65 они «пропускали» дорогие дома, потому что их мало в train. После логарифмирования `skew` упал до **0.12**, R² вырос до **0.90**.
+# - **Мультиколлинеарность:** 220 признаков после One-Hot, многие коррелируют (`GarageCars` ↔ `GarageArea`, r=0.88; `TotalSF` ↔ `GrLivArea`). Это вызвало `LinAlgWarning: ill-conditioned matrix` для Ridge и привело к «диким» весам в LR - LR систематически занижала цены на 40-50% относительно Lasso. **Регуляризация решила проблему.**
+# - **Взрыв размерности:** One-Hot дал 220 колонок из 79 исходных признаков. Lasso обнулил **44 шумовых признака** (редкие категории `Neighborhood`, `Exterior1st`) ручной отбор занял бы часы, Lasso сделал за 0.1 сек.
+# - **Выбросы:** удалили **11 домов** 9 с `SalePrice > $500k` и 2 аномалии с `GrLivArea > 4000` и низкой ценой. Без удаления модели «переобучались» на этих точках, R² падал на ~0.02.
+# - **Что не получилось:**
+#   - Не попробовали **Target Encoding** для `Neighborhood` (25 dummy-колонок → 1 с средней ценой района).
+#   - Не добавили **ансамбли** (Random Forest, Gradient Boosting) обычно +3-5% к R².
+#   - Не сделали **GridSearchCV** для подбора `alpha` использовали ручные значения (1.0, 0.0005).
+#   - Дорогие дома (>$400k) модель **систематически занижает** (среднее остатков -$1.4k, max недооценки -$120k) в train всего 12 домов с OverallQual=10.
+#
+# ### 🚀 Возможные улучшения
+#
+# 1. **Target Encoding для `Neighborhood`** заменить 25 One-Hot колонок одной числовой (средняя цена по району). Обычно даёт **+1-2% R²** и убирает мультиколлинеарность между районами.
+#
+# 2. **Попробовать XGBoost / LightGBM** на табличных данных ансамбли на деревьях обычно дают **+3-5% к R²** по сравнению с линейными моделями. CatBoost умеет нативно работать с категориями, без One-Hot.
+#
+# 3. **RFE (Recursive Feature Elimination)** рекурсивное удаление признаков по важности. У нас Lasso уже обнулил 44, но RFE с кросс-валидацией может найти ещё более компактный набор (например, 50-80 признаков) без потери R².
+#
+# 4. **Optuna для байесовской оптимизации гиперпараметров** вместо ручного перебора `alpha` (GridSearchCV) использовать `optuna` она умнее выбирает следующую точку на основе предыдущих результатов. Обычно находит лучший `alpha` за меньшее число итераций.
+#
+# 5. **Stacking (Ridge + Lasso + GradientBoosting)** обучить мета-модель на предсказаниях базовых моделей. Идея: Lasso хорошо отбирает признаки, GB ловит нелинейности, Ridge стабилизирует — их комбинация может дать **+2-4% R²**.
+#
+# 6. **Isolation Forest для автоматического поиска выбросов** вместо ручного условия `GrLivArea < 4000` использовать алгоритм, который находит аномалии по всем признакам сразу. Может обнаружить выбросы, которые мы пропустили (например, дома с аномальным соотношением цена/площадь).
+#
+# 7. **Логарифмирование скошенных признаков** `LotArea` (skew ~12), `GrLivArea` (skew ~1.4). `np.log1p` для них может улучшить линейность и дать **+0.5-1% R²**.
+#
+# **Баллы:** 5
+#
+
+# %%
+### 1️⃣3️⃣ Список использованных источников
+
+**Что сделать:**
+
+1. Géron, A. (2022). *Hands-On Machine Learning with Scikit-Learn, Keras, and TensorFlow* (3rd ed.). O'Reilly Media.
+2. McKinney, W. (2022). *Python for Data Analysis* (3rd ed.). O'Reilly Media.
+3. James, G., Witten, D., Hastie, T., & Tibshirani, R. (2021). *An Introduction to Statistical Learning* (2nd ed.). Springer.
+4. Kaggle. House Prices - Advanced Regression Techniques. https://www.kaggle.com/c/house-prices-advanced-regression-techniques
+5. Scikit-learn Documentation. https://scikit-learn.org/stable/
+6. Pandas Documentation. https://pandas.pydata.org/docs/
+7. Seaborn Documentation. https://seaborn.pydata.org/
+8. Matplotlib Documentation. https://matplotlib.org/stable/
+
+# %%
+### 1️⃣4️⃣ Приложение
+
+**Что сделать:**
+
+Финальная секция `## Приложение` с **полным кодом** ноутбука в одном месте.
+
+**Требования:**
+- ✅ **Все комментарии** сохранены
+- ✅ Использовать `# %%` для разделения ячеек (формат Jupytext)
+- ✅ В начале — список всех зависимостей:
+
+```
+# module-2-house-prices/requirements.txt
+numpy==1.24.0
+pandas==2.0.0
+matplotlib==3.7.0
+seaborn==0.12.0
+scikit-learn==1.3.0
+joblib==1.3.0
+requests==2.31.0
+```
+
+**Баллы:** 3
+
