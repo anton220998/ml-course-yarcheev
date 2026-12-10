@@ -2,7 +2,7 @@
 
 **Датасет:** [House Prices - Advanced Regression Techniques](https://www.kaggle.com/c/house-prices-advanced-regression-techniques)
 **Задача:** регрессия (предсказание `SalePrice`)
-**Дата обучения:** 2026-12-10
+**Дата обучения:** 15.12.2026
 
 ## Результаты
 
