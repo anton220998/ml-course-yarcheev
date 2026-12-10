@@ -1,0 +1,1264 @@
+numpy==2.4.6
+pandas==3.0.3
+matplotlib==3.11.0
+seaborn==0.13.2
+scikit-learn==1.9.0
+joblib==1.5.3
+requests==2.34.2
+
+### Полный код ноутбука
+# ---
+# jupyter:
+#   jupytext:
+#     text_representation:
+#       extension: .py
+#       format_name: percent
+#       format_version: '1.3'
+#       jupytext_version: 1.19.7
+#   kernelspec:
+#     display_name: Python 3 (ipykernel)
+#     language: python
+#     name: python3
+# ---
+
+# %% [markdown]
+# ## 1️⃣ Титульный лист
+#
+# ```markdown
+# # EDA и бинарная классификация на датасете «Титаник»
+#
+# **Дисциплина:** Машинное обучение и ИИ  
+# **Модуль 1:** Введение в Data Science и EDA  
+# **Датасет:** Titanic 
+#
+# **Выполнил:** Ярчеев Антон Леонидович  
+# **Группа:** АСОиУбз 23-1  
+# **Преподаватель:** Спирин Игорь Сергеевич  
+#
+# **Ссылка на репозиторий:** https://github.com/anton220998/ml-course-yarcheev
+# **Путь к модулю:** `module-1-titanic/notebook.ipynb`  
+# **Дата сдачи:** 07-12-2026
+
+# %% [markdown]
+# ## 2️⃣ Введение
+#
+# 1. **Задача** бинарная классификация - предсказать, выжил ли пассажир (0  не выжил, 1  выжил).
+# 2. **ML-проект** это способ научить компьютер находить закономерности в данных и принимать решения на основе примеров, а не по жестким инструкциям.  МL-проект состоит из последовательности этапов: сбор данных → EDA → предобработка → feature engineering → обучение → оценка → интерпретация.
+# 3. **Почему это классификация, а не регрессия?** Потому что регрессия предсказывает непрерывную величину (это величина, которая способна принимать любое значение из некоторого конечного или бесконечного промежутка числовой прямой), а в нашем случае нужно предсказать дискретную метку класса (конкретное значение из ограниченного набора категорий, которое обозначает принадлежность объекта к определённому классу в задачах классификации).
+# 4. **Какая метрика важнее в этой задаче?** В качестве основной метрики выбран ROC-AUC, поскольку она оценивает качество ранжирования вероятностей выживания при всех возможных порогах классификации и устойчива к умеренному дисбалансу классов в датасете „Титаника“ (38% выживших против 62% погибших). В отличие от Accuracy и F1-score, ROC-AUC позволяет объективно сравнивать сами алгоритмы до фиксации конкретного порога отсечения».
+# 5. **Цель работы** 
+#    - «Провести полный EDA датасета Титаник»
+#    - «Обучить 2 модели и достичь ROC-AUC ≥ 0.80»
+#    - «Реализовать функцию предсказания для нового пассажира»
+#
+
+# %% [markdown]
+# ## 3️⃣ Теоретическая часть
+#
+# | **EDA (Exploratory Data Analysis)** | EDA - это разведочный анализ данных, то есть первичное исследование набора данных до построения моделей и проверки гипотез. Он нужен, чтобы понять структуру и качество данных, найти пропуски, выбросы, дубликаты и закономерности, а также выбрать подходящую предобработку и признаки. Обычно шаги такие: изучить источник, типы и размер данных; посчитать описательные статистики и распределения; проверить пропуски, дубликаты и аномалии. Затем строят визуализации - одномерные, парные и корреляционные - чтобы увидеть связи между переменными и возможные проблемы. В конце фиксируют выводы и решения: какие данные нужно очистить, преобразовать или исключить и какие гипотезы проверить дальше.
+#
+# | **Пропуски (NaN)** | Пропуски (NaN) возникают, когда данные не собрали, потеряли при оцифровке/ETL или объединении таблиц, ввели с ошибкой человеком, значение неприменимо для объекта, а также когда вместо NaN стоят сентинелы вроде -1, 999 или "unknown", которые сначала нужно привести к NaN. Для ML это проблема, потому что многие алгоритмы не работают с NaN, пропуски могут нести информацию(коррелировать с чем-то). Простые стратегии - осторожное удаление строк/столбцов, заполнение медианой/модой, групповой медианой или отдельной категорией "Missing", но их надо выбирать под природу данных и модель. Более надёжные варианты - индикатор пропуска, нативная обработка в CatBoost/LightGBM/XGBoost, KNN/MICE и групповые статистики, причём импутацию нужно обучать только на train и внутри CV-пайплайна. На Titanic это означает: Age - групповая медиана по Pclass + Sex, Cabin не просто удалять, а извлечь Has_Cabin/Deck, Embarked - мода, Fare - медиана по Pclass, и все статистики считать только на train.
+#
+# ![Таблица - Стратегии обрабутки пропусков](tabl.jpeg)
+#
+# | **Кодирование категорий** | ML-алгоритмы работают с числами, поэтому категории нужно кодировать: строки «male»/«female» модель напрямую не обрабатывает. Label Encoding подходит для порядковых категорий, а для бинарных вроде Sex допустим, так как ложный порядок не создаёт практической проблемы; для номинальных категорий он может навязать несуществующий порядок. One-Hot Encoding применяют для номинальных признаков вроде Embarked, чтобы избежать ложного порядка, но он увеличивает размерность.
+#
+# | **Масштабирование** | StandardScaler vs MinMaxScaler | Проблема масштаба в том, что Fare (0–500) и Age (0–80) несопоставимы, и Logistic Regression может «перевесить» Fare в линейной комбинации из-за разного масштаба. StandardScaler приводит признаки к mean = 0, std = 1 по формуле: $$z = \frac{x - \mu}{\sigma}$$; это удобно для линейных моделей и методов, чувствительных к расстояниям, но он чувствителен к выбросам, поэтому фитится только на train. MinMaxScaler масштабирует в заданный диапазон, обычно [0, 1], сохраняя форму распределения, но тоже сильно зависит от выбросов через min/max. Деревья вроде DecisionTreeClassifier не требуют масштабирования, так как сравнивают значения с порогами, а не вычисляют расстояния; выбор scaler'а зависит от модели и наличия выбросов, и одно и то же преобразование нужно применять к test.
+# | **Feature Engineering** | это создание новых признаков из исходных, чтобы сделать скрытые закономерности явными для модели и добавить доменные знания. Новые признаки помогают линейным моделям улавливать нелинейности и взаимодействия, а деревьям получать более компактные и устойчивые разбиения.  Главное создавать признаки осмысленно и проверять их пользу на валидации, чтобы не добавить шум и не получить leakage.
+#
+# | **Метрики классификации** |Метрики классификации оценивают качество модели по матрице ошибок с TP, TN, FP, FN. Accuracy это доля правильных ответов, но при дисбалансе классов она может быть обманчиво высокой: $$Accuracy = \frac{TP + TN}{TP + TN + FP + FN}$$.
+# Precision показывает, насколько можно доверять положительным предсказаниям: $$Precision = \frac{TP}{TP + FP} $$.
+# Recall какую долю реальных положительных объектов модель нашла: $$Recall = \frac{TP}{TP + FN} $$.
+# F1 гармоническое среднее Precision и Recall, удобное при дисбалансе, когда важен баланс между ложными срабатываниями и пропусками: $$F1 = 2 \cdot \frac{Precision \cdot Recall}{Precision + Recall}$$.
+# ROC-AUC оценивает способность модели ранжировать объекты независимо от порога и полезна для сравнения моделей, но при сильном дисбалансе её стоит дополнять PR-AUC. Выбор метрики зависит от задачи: в медицине часто критичен Recall, в спаме Precision, а для общей оценки F1 и ROC-AUC.
+#
+#
+
+# %% [markdown]
+# ## 4️⃣ Описание данных
+#
+# **Источник:** https://www.kaggle.com/c/titanic
+#
+# **Структура:**
+# - Всего примеров в train: 891
+# - Всего примеров в test: 418
+# - Признаков: 11 (+ целевая `Survived`)
+# - Числовых признаков: 6
+# - Категориальных признаков: 5
+#
+# **Описание столбцов:**
+# | Столбец | Тип | Описание | Пропуски |
+# |---------|-----|----------|----------|
+# | PassengerId | int64 | ID пассажира | 0% |
+# | Survived | int64 (0/1) | Целевая: выжил или нет | 0% |
+# | Pclass | int64 (1/2/3) | Класс билета | 0% |
+# | Name | object | Имя пассажира (содержит титул Mr/Mrs/Miss) | 0% |
+# | Sex | object | Пол | 0% |
+# | Age | float64 | Возраст в годах | 19.87% |
+# | SibSp | int64 | Кол-во братьев/сестёр и супругов на борту | 0% |
+# | Parch | int64 | Кол-во родителей/детей на борту | 0% |
+# | Ticket | object | Номер билета | 0% |
+# | Fare | float64 | Стоимость билета | 0% |
+# | Cabin | object | Номер кабины | 77.10% |
+# | Embarked | object | Порт посадки (C/Q/S) | 0.22% |
+#
+# **Распределение классов:**
+# - Не выжило (0): 549 (61.6%)
+# - Выжило (1): 342 (38.4%)
+#
+# **Дисбаланс:** ~1.6 : 1 в пользу класса `0`, поэтому Accuracy сама по себе недостаточна - используем F1 и ROC-AUC.
+#
+#
+# **Файл данных в репозитории:** `module-1-titanic/data/titanic_info.md`
+#
+#
+
+# %%
+# Импорт pandas - библиотеки для работы с табличными данными
+import pandas as pd
+
+# Загрузка тренировочной выборки по относительному пути от папки module-1-titanic
+train_df = pd.read_csv("data/train.csv")
+# Загрузка тестовой выборки - без целевой переменной Survived
+test_df = pd.read_csv("data/test.csv")
+# Вывод размеров: train, test
+print(train_df.shape, test_df.shape)
+
+# %%
+# Отделяем признаки от целевой переменной - Survived не должна попасть в признаки
+features = train_df.drop(columns=["Survived"])
+
+# Список числовых признаков: int64 и float64
+numeric_cols = features.select_dtypes(include=["int64", "float64"]).columns.tolist()
+# Список категориальных признаков: object, category, str
+categorical_cols = features.select_dtypes(include=["object", "category", "str"]).columns.tolist()
+
+# Вывод количества и имён числовых признаков
+print("Числовых признаков:", len(numeric_cols), numeric_cols)
+# Вывод количества и имён категориальных признаков
+print("Категориальных признаков:", len(categorical_cols), categorical_cols)
+
+# Доля пропусков в % от размера train, сортировка по убыванию
+missing = (train_df.isna().mean() * 100).round(2).sort_values(ascending=False)
+# Вывод только признаков, где пропуски > 0
+print("\nПропуски, %:")
+print(missing[missing > 0])
+
+# Абсолютное число объектов каждого класса (0 и 1)
+vc = train_df["Survived"].value_counts().sort_index()
+# Доля каждого класса в процентах
+vc_pct = train_df["Survived"].value_counts(normalize=True).sort_index() * 100
+# Вывод количества по классам
+print("\nКлассы (кол-во):")
+print(vc)
+# Вывод долей по классам
+print("\nКлассы (%):")
+print(vc_pct.round(1))
+
+# %% [markdown]
+# ## 5️⃣ Подготовка данных и EDA
+#
+# Первичный осмотр, статистический анализ, визуализации, обработка пропусков, feature engineering, кодирование категорий.
+
+# %%
+# Импорт numpy для числовых операций
+import numpy as np
+# Импорт matplotlib для базовых графиков
+import matplotlib.pyplot as plt
+# Импорт seaborn для статистических визуализаций
+import seaborn as sns
+# Импорт LabelEncoder для кодирования категорий в числа
+from sklearn.preprocessing import LabelEncoder
+
+# Единый стиль графиков - белый фон с серой сеткой
+sns.set_style("whitegrid")
+# Размер графиков по умолчанию: 14×6
+plt.rcParams["figure.figsize"] = (14, 6)
+
+# %%
+# Первые 5 строк - понять структуру таблицы
+train_df.head()
+# Типы данных и количество непустых значений
+train_df.info()
+# Описательные статистики числовых признаков
+train_df.describe()
+# Описательные статистики категориальных признаков
+train_df.describe(include=["object", "str"])
+
+# %%
+# Абсолютное число пропусков по каждому столбцу
+missing = train_df.isnull().sum()
+# Доля пропусков в процентах от размера train
+missing_pct = (missing / len(train_df) * 100).round(2)
+
+# Собираем в таблицу и оставляем только столбцы с пропусками
+missing_df = pd.DataFrame({
+    "missing_count": missing,
+    "missing_pct": missing_pct,
+}).query("missing_count > 0").sort_values("missing_pct", ascending=False)
+
+# Вывод таблицы пропусков
+missing_df
+
+# %%
+# Заголовок блока
+print("РАСПРЕДЕЛЕНИЕ Survived:")
+# Частоты классов 0 и 1
+print(train_df["Survived"].value_counts())
+# Доля выживших в процентах (mean для 0/1 = доля единиц)
+print(f"Доля выживших: {train_df['Survived'].mean():.2%}")
+
+# Заголовок блока
+print("\nАсимметрия и эксцесс числовых признаков:")
+# Проходим по каждому числовому столбцу
+for col in ["Age", "Fare", "SibSp", "Parch"]:
+    # Асимметрия: >0 — правый хвост, <0 — левый
+    skew_val = train_df[col].skew()
+    # Эксцесс: >0 — тяжёлые хвосты, <0 — лёгкие
+    kurt_val = train_df[col].kurtosis()
+    # Вывод значений
+    print(f"{col:8s} | skew={skew_val:6.2f} | kurtosis={kurt_val:6.2f}")
+
+# Частоты ключевых категориальных признаков
+for col in ["Survived", "Pclass", "Sex", "Embarked"]:
+    # Заголовок признака
+    print(f"\n{col}:")
+    # Частоты значений
+    print(train_df[col].value_counts())
+
+# %%
+# Создаём фигуру 10×4
+fig, ax = plt.subplots(figsize=(10, 4))
+# Горизонтальный barplot доли пропусков (сортировка по возрастанию - крупные сверху)
+missing_df["missing_pct"].sort_values().plot(kind="barh", ax=ax, color="salmon")
+# Заголовок графика
+ax.set_title("Доля пропусков по признакам (train)")
+# Подпись оси X
+ax.set_xlabel("Пропуски, %")
+# Подпись оси Y
+ax.set_ylabel("Признак")
+# Подписываем значения рядом со столбцами
+for i, v in enumerate(missing_df["missing_pct"].sort_values()):
+    ax.text(v + 0.5, i, f"{v}%", va="center")
+# Автокомпоновка, чтобы подписи не наезжали
+plt.tight_layout()
+# Отображение
+plt.show()
+
+# %%
+# Список числовых признаков
+num_cols = train_df.select_dtypes(include=[np.number]).columns.tolist()
+
+# Асимметрия распределений (skewness)
+print("Skewness:")
+print(train_df[num_cols].skew().round(3))
+
+# Эксцесс (kurtosis)
+print("\nKurtosis:")
+print(train_df[num_cols].kurtosis().round(3))
+
+# Частоты ключевых категориальных признаков
+for col in ["Survived", "Pclass", "Sex", "Embarked"]:
+    print(f"\n{col}:")
+    print(train_df[col].value_counts())
+
+# %%
+# Список числовых колонок для heatmap (включая Survived - интересна корреляция с ним)
+num_cols = ["PassengerId", "Survived", "Pclass", "Age", "SibSp", "Parch", "Fare"]
+
+# Сетка 2×3 под 6 графиков
+fig, axes = plt.subplots(2, 3, figsize=(18, 10))
+
+# 1) Countplot - распределение целевой переменной
+sns.countplot(data=train_df, x="Survived", hue="Survived",
+              ax=axes[0, 0], palette="Set2", legend=False)
+# Заголовок
+axes[0, 0].set_title("Распределение выживаемости")
+# Подпись X
+axes[0, 0].set_xlabel("Survived (0 - нет, 1 - да)")
+# Подпись Y
+axes[0, 0].set_ylabel("Количество пассажиров")
+
+# 2) Histogram - Age с hue по Survived, kde — кривая плотности
+sns.histplot(data=train_df, x="Age", hue="Survived", kde=True,
+             bins=30, ax=axes[0, 1], palette="Set1")
+# Заголовок
+axes[0, 1].set_title("Распределение возраста по выживаемости")
+# Подпись X
+axes[0, 1].set_xlabel("Возраст, лет")
+# Подпись Y
+axes[0, 1].set_ylabel("Количество")
+
+# 3) Boxplot - Age по Pclass и Survived
+sns.boxplot(data=train_df, x="Pclass", y="Age", hue="Survived",
+            ax=axes[0, 2], palette="Set3")
+# Заголовок
+axes[0, 2].set_title("Возраст по классу и выживаемости")
+# Подпись X
+axes[0, 2].set_xlabel("Класс билета (Pclass)")
+# Подпись Y
+axes[0, 2].set_ylabel("Возраст, лет")
+
+# 4) Heatmap - корреляционная матрица числовых признаков
+corr = train_df[num_cols].corr()
+sns.heatmap(corr, annot=True, fmt=".2f", cmap="coolwarm",
+            ax=axes[1, 0], cbar_kws={"label": "Корреляция"})
+# Заголовок
+axes[1, 0].set_title("Корреляционная матрица числовых признаков")
+
+# 5) Barplot - выживаемость по полу
+sns.barplot(data=train_df, x="Sex", y="Survived", hue="Sex",
+            ax=axes[1, 1], palette="Set2", errorbar=None, legend=False)
+# Заголовок
+axes[1, 1].set_title("Выживаемость по полу")
+# Подпись X
+axes[1, 1].set_xlabel("Пол")
+# Подпись Y
+axes[1, 1].set_ylabel("Средняя выживаемость")
+
+# 6) Barplot - выживаемость по Pclass и Embarked
+sns.barplot(data=train_df, x="Pclass", y="Survived", hue="Embarked",
+            ax=axes[1, 2], palette="Set1", errorbar=None)
+# Заголовок
+axes[1, 2].set_title("Выживаемость по классу и порту посадки")
+# Подпись X
+axes[1, 2].set_xlabel("Класс билета (Pclass)")
+# Подпись Y
+axes[1, 2].set_ylabel("Средняя выживаемость")
+
+# Автокомпоновка, чтобы подписи не наезжали
+plt.tight_layout()
+# Отображение
+plt.show()
+
+# %% [markdown]
+# ### 📝 Наблюдения по визуализациям
+#
+# - **Countplot (Survived):** классы несбалансированы - погибших ~549 (61.6%), выживших ~342 (38.4%). Accuracy сама по себе недостаточна, нужны F1 и ROC-AUC.
+# - **Histogram (Age × Survived):** у детей (0-10 лет) доля выживших выше; у взрослых 20–40 лет - наоборот. Возраст информативен, пропуски в нём нельзя игнорировать.
+# - **Boxplot (Age × Pclass × Survived):** в 1-м классе выживаемость выше во всех возрастных группах; в 3-м классе медианный возраст ниже и выживаемость хуже. Видна связь `Pclass` ↔ `Survived`.
+# - **Heatmap:** `Fare` положительно коррелирует с `Survived`, `Pclass` - отрицательно. `SibSp` и `Parch` связаны между собой - логично объединить их в `Family_Size`.
+# - **Barplot (Sex):** женщины выживали существенно чаще мужчин (~74% vs ~19%) - `Sex` один из самых сильных признаков.
+# - **Barplot (Pclass × Embarked):** 1-й класс выживает чаще во всех портах; порт `C` (Cherbourg) даёт чуть более высокую выживаемость.
+
+# %% [markdown]
+# ### 🕳️ Обоснование стратегий обработки пропусков
+#
+# **Age (~20% пропусков).** Возраст связан с классом и полом: дети чаще ехали 1-2 классом, мужчины 3-го класса - в основном взрослые. Заполняем **медианой по группам `Pclass + Sex`**, а не общей медианой: групповая медиана сохраняет структуру зависимости. Статистики считаем **только на train** и применяем к test - иначе будет leakage.
+#
+# **Embarked (~0.2%, 2 пропуска).** Пропусков почти нет, влияние минимально. Заполняем **модой** (`S` - Southampton), так как это самый частый порт посадки.
+#
+# **Cabin (~77% пропусков).** Восстановить кабину невозможно. Удаляем столбец, но сначала извлекаем сигнал: `Has_Cabin = Cabin.notna().astype(int)` и `Deck` из первой буквы. Сам факт наличия кабины коррелирует с классом и выживаемостью.
+#
+# **Fare (1 пропуск в test).** Заполняем медианой по train - она устойчива к выбросам.
+
+# %%
+# Медианы Age по группам Pclass+Sex - считаем ТОЛЬКО на train, чтобы не было утечки
+age_median_by_group = train_df.groupby(["Pclass", "Sex"])["Age"].median()
+# Вывод медиан по 6 группам
+print(age_median_by_group)
+
+# Функция заполнения Age групповой медианой
+def fill_age(df):
+    # Копия, чтобы не мутировать исходный датафрейм
+    df = df.copy()
+    # transform: для каждой группы считает медиану и подставляет в NaN
+    df["Age"] = df.groupby(["Pclass", "Sex"])["Age"].transform(
+        lambda x: x.fillna(x.median())
+    )
+    # Fallback: если в группе test все значения NaN — добиваем общей медианой train
+    df["Age"] = df["Age"].fillna(train_df["Age"].median())
+    # Возвращаем результат
+    return df
+
+# Применяем к train
+train_df = fill_age(train_df)
+# Применяем к test
+test_df = fill_age(test_df)
+
+# Мода Embarked по train ('S' - самый частый порт)
+embarked_mode = train_df["Embarked"].mode()[0]
+# Заполняем пропуски Embarked в train
+train_df["Embarked"] = train_df["Embarked"].fillna(embarked_mode)
+# Заполняем пропуски Embarked в test
+test_df["Embarked"] = test_df["Embarked"].fillna(embarked_mode)
+
+# Медиана Fare по train
+fare_median = train_df["Fare"].median()
+# Заполняем пропуски Fare в train
+train_df["Fare"] = train_df["Fare"].fillna(fare_median)
+# Заполняем пропуски Fare в test
+test_df["Fare"] = test_df["Fare"].fillna(fare_median)
+
+# Обработка Cabin для train и test
+for df in (train_df, test_df):
+    # Флаг «есть кабина»: 1 если Cabin не NaN, иначе 0
+    df["Has_Cabin"] = df["Cabin"].notna().astype(int)
+    # Первая буква кабины как палуба (может быть NaN - это ок)
+    df["Deck"] = df["Cabin"].str[0]
+    # Удаляем исходный Cabin - 77% пропусков, восстанавливать нечего
+    df.drop(columns=["Cabin"], inplace=True)
+
+# Заголовок блока
+print("\nПропуски в Age/Embarked/Fare после обработки:")
+# Проверка, что пропусков больше нет
+print(train_df[["Age", "Embarked", "Fare"]].isnull().sum())
+
+# %%
+# Применяем одинаковые преобразования к train и test
+for df in (train_df, test_df):
+    # Размер семьи = братья/сёстры/супруги + родители/дети + сам пассажир
+    df["Family_Size"] = df["SibSp"] + df["Parch"] + 1
+    # Флаг одиночки: 1 если едет один, иначе 0
+    df["Is_Alone"] = (df["Family_Size"] == 1).astype(int)
+    # Биннинг возраста по возрастным группам (include_lowest - чтобы 0.0 не стал NaN)
+    df["Age_Group"] = pd.cut(
+        df["Age"],
+        bins=[0, 12, 18, 35, 60, 100],                        # границы интервалов
+        labels=["Child", "Teen", "Young", "Adult", "Senior"], # метки групп
+        include_lowest=True,                                  # включаем нижнюю границу
+    )
+
+# Первые строки с новыми признаками
+print(train_df[["Family_Size", "Is_Alone", "Age_Group"]].head())
+# Заголовок блока
+print("\nAge_Group:")
+# Распределение по группам
+print(train_df["Age_Group"].value_counts())
+
+# %%
+# Создаём кодировщик LabelEncoder для преобразования категорий в числа
+le_sex = LabelEncoder()
+# fit_transform на train: обучаем кодировщик и преобразуем female → 0, male → 1
+train_df["Sex_Encoded"] = le_sex.fit_transform(train_df["Sex"])
+# transform на test: используем уже обученный маппинг, без повторного fit
+test_df["Sex_Encoded"] = le_sex.transform(test_df["Sex"])
+# Вывод маппинга для интерпретации: должно быть {'female': 0, 'male': 1}
+print("Sex mapping:", dict(zip(le_sex.classes_, le_sex.transform(le_sex.classes_))))
+
+# Сохраняем копию Embarked ДО get_dummies - исходный столбец будет удалён
+train_df["Embarked_Original"] = train_df["Embarked"].copy()
+# То же для test
+test_df["Embarked_Original"] = test_df["Embarked"].copy()
+
+# One-Hot для Embarked и Age_Group, drop_first=True - избегаем dummy-ловушки
+train_df = pd.get_dummies(train_df, columns=["Embarked", "Age_Group"],
+                          prefix=["Embarked", "Age_Group"], drop_first=True)
+# То же для test
+test_df = pd.get_dummies(test_df, columns=["Embarked", "Age_Group"],
+                         prefix=["Embarked", "Age_Group"], drop_first=True)
+
+# Выравниваем наборы колонок: в test могут отсутствовать некоторые категории
+train_df, test_df = train_df.align(test_df, join="left", axis=1, fill_value=0)
+
+# Убираем Survived из test, если попал после align
+if "Survived" in test_df.columns:
+    test_df = test_df.drop(columns=["Survived"])
+
+# Размер train после кодирования
+print("\nTrain:", train_df.shape)
+# Размер test
+print("Test: ", test_df.shape)
+# Список колонок после кодирования
+print("\nКолонки:", train_df.columns.tolist())
+
+# %%
+# Заголовок блока
+print("Пропуски в train (топ-10):")
+# Проверяем, что в признаках train пропусков нет
+print(train_df.isnull().sum().sort_values(ascending=False).head(10))
+
+# Заголовок блока
+print("\nПропуски в test (топ-10):")
+# Проверяем test
+print(test_df.isnull().sum().sort_values(ascending=False).head(10))
+
+# Распределение целевой переменной в train
+print("\nSurvived в train:", train_df["Survived"].value_counts(normalize=True).round(3).to_dict())
+# Проверка, что Survived отсутствует в test
+print("Survived в test:", "Survived" in test_df.columns)
+
+# %% [markdown]
+# ## 6️⃣ Построение и обучение моделей
+#
+# Обучаем 2 модели: Logistic Regression и Decision Tree. Фиксируем время обучения через `time.time()`.
+
+# %%
+# Импорт time для замера времени обучения
+import time
+# Импорт функции разделения на train/test
+from sklearn.model_selection import train_test_split
+# Импорт StandardScaler для масштабирования признаков
+from sklearn.preprocessing import StandardScaler
+# Импорт Logistic Regression
+from sklearn.linear_model import LogisticRegression
+# Импорт Decision Tree
+from sklearn.tree import DecisionTreeClassifier
+
+# %%
+# Список признаков для обучения
+feature_cols = [
+    "Pclass", "Sex_Encoded", "Age", "SibSp", "Parch", "Fare",
+    "Has_Cabin", "Family_Size", "Is_Alone", "Embarked_Q", "Embarked_S",
+]
+# Матрица признаков
+X = train_df[feature_cols]
+# Вектор целевой переменной
+y = train_df["Survived"]
+
+# Размер X и число пропусков в признаках
+print("X:", X.shape, "| Пропусков:", X.isnull().sum().sum())
+
+# Разделение 80/20 со стратификацией по классам и random_state=42
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.2, random_state=42, stratify=y
+)
+# Размеры train и test
+print(f"Train: {X_train.shape}, Test: {X_test.shape}")
+# Доли классов в train
+print("Доли классов train:", y_train.value_counts(normalize=True).round(3).to_dict())
+
+# Создаём scaler
+scaler = StandardScaler()
+# fit_transform на train: вычисляет mean/std и масштабирует
+X_train_scaled = scaler.fit_transform(X_train)
+# transform на test: использует mean/std ИЗ TRAIN
+X_test_scaled = scaler.transform(X_test)
+
+# Словарь моделей и времён обучения
+models = {}
+times = {}
+
+# Logistic Regression 
+start = time.time()
+# Создаём модель: L2-регуляризация, C=1.0, до 1000 итераций
+models["LR"] = LogisticRegression(penalty="l2", C=1.0, max_iter=1000, random_state=42)
+# Обучаем на масштабированных данных
+models["LR"].fit(X_train_scaled, y_train)
+# Сохраняем время обучения
+times["LR"] = time.time() - start
+
+# Decision Tree 
+start = time.time()
+# Создаём дерево: max_depth=5, min_samples_split=5, min_samples_leaf=2
+models["DT"] = DecisionTreeClassifier(
+    max_depth=5, min_samples_split=5, min_samples_leaf=2, random_state=42)
+# Обучаем без масштабирования - деревьям оно не нужно
+models["DT"].fit(X_train, y_train)
+# Сохраняем время
+times["DT"] = time.time() - start
+
+# Заголовок блока
+print("\n⏱️ Время обучения:")
+# Вывод времён по каждой модели
+for name, t in times.items():
+    print(f"  {name}: {t:.4f} с")
+
+# %% [markdown]
+# ## Модели
+#
+# | Модель | Параметры | Масштабирование | Время обучения |
+# |--------|-----------|-----------------|----------------|
+# | Logistic Regression | penalty='l2', C=1.0, max_iter=1000 | Да | 0.0045 с |
+# | Decision Tree | max_depth=5, min_samples_split=5, min_samples_leaf=2 | Нет | 0.0025 с |
+#
+# **Почему:**
+# - **LR** - простая, интерпретируемая, даёт вероятности, требует масштабирования из-за разного разброса признаков.
+# - **DT** - нелинейная, устойчива к выбросам, не требует скалинга, показывает важность признаков.
+
+# %% [markdown]
+# ## 7️⃣ Оценка качества моделей
+#
+# Метрики Accuracy, Precision, Recall, F1, ROC-AUC, матрица ошибок, ROC-кривые.
+
+# %%
+# Импорт метрик качества классификации
+from sklearn.metrics import (accuracy_score, precision_score, recall_score,
+                             f1_score, roc_auc_score, confusion_matrix,
+                             roc_curve)
+
+
+# %%
+# Функция возвращает (предсказанные классы, вероятности класса 1)
+def get_predictions(model_name):
+    # Берём модель по имени из словаря models
+    m = models[model_name]
+    # Для LR — предсказания на масштабированных данных
+    if model_name == "LR":
+        return m.predict(X_test_scaled), m.predict_proba(X_test_scaled)[:, 1]
+    # Для DT - на обычных данных (масштабирование не нужно)
+    return m.predict(X_test), m.predict_proba(X_test)[:, 1]
+
+# Словарь для хранения предсказаний и метрик
+results = {}
+# Проходим по обеим моделям
+for name in ["LR", "DT"]:
+    # Получаем предсказания и вероятности
+    y_pred, y_proba = get_predictions(name)
+    # Считаем все метрики и сохраняем
+    results[name] = {
+        "y_pred": y_pred,
+        "y_proba": y_proba,
+        "Accuracy": accuracy_score(y_test, y_pred),      # доля правильных ответов
+        "Precision": precision_score(y_test, y_pred),    # TP / (TP + FP)
+        "Recall": recall_score(y_test, y_pred),          # TP / (TP + FN)
+        "F1": f1_score(y_test, y_pred),                  # 2PR / (P + R)
+        "ROC_AUC": roc_auc_score(y_test, y_proba),       # площадь под ROC-кривой
+        "time": times[name],                             # время обучения
+    }
+
+# Таблица метрик по моделям
+metrics_df = pd.DataFrame({
+    name: {k: v for k, v in r.items() if k not in ("y_pred", "y_proba")}
+    for name, r in results.items()
+}).T.round(4)
+# Вывод
+print(metrics_df)
+
+# %%
+# Лучшая модель по F1
+best_name = metrics_df["F1"].idxmax()
+# Вывод названия
+print(f"Лучшая модель по F1: {best_name}\n")
+
+# Проходим по обеим моделям
+for name in ["LR", "DT"]:
+    # Матрица ошибок [[TN, FP], [FN, TP]]
+    cm = confusion_matrix(y_test, results[name]["y_pred"])
+    # Фигура 5×4
+    plt.figure(figsize=(5, 4))
+    # Тепловая карта
+    sns.heatmap(cm, annot=True, fmt="d", cmap="Blues", cbar=False,
+                xticklabels=["Pred 0", "Pred 1"],
+                yticklabels=["True 0", "True 1"])
+    # Заголовок
+    plt.title(f"Confusion Matrix — {name}")
+    # Подпись Y
+    plt.ylabel("Реальный класс")
+    # Подпись X
+    plt.xlabel("Предсказанный класс")
+    # Автокомпоновка
+    plt.tight_layout()
+    # Отображение
+    plt.show()
+
+# %%
+# Фигура 8×6
+plt.figure(figsize=(8, 6))
+# Проходим по обеим моделям
+for name in ["LR", "DT"]:
+    # Координаты ROC-кривой: FPR и TPR
+    fpr, tpr, _ = roc_curve(y_test, results[name]["y_proba"])
+    # AUC модели (для подписи в легенде)
+    auc = results[name]["ROC_AUC"]
+    # Линия ROC
+    plt.plot(fpr, tpr, lw=2, label=f"{name} (AUC={auc:.3f})")
+# Диагональ «случайного классификатора»
+plt.plot([0, 1], [0, 1], "k--", label="Случай")
+# Подпись X
+plt.xlabel("FPR (False Positive Rate)")
+# Подпись Y
+plt.ylabel("TPR (True Positive Rate / Recall)")
+# Заголовок
+plt.title("ROC-кривые моделей")
+# Легенда
+plt.legend(loc="lower right")
+# Сетка
+plt.grid(alpha=0.3)
+# Автокомпоновка
+plt.tight_layout()
+# Отображение
+plt.show()
+
+# %% [markdown]
+# ### 📝 Выводы по метрикам
+#
+# - **Лучшая модель по F1** - Logistic Regression (F1 = 0.7424 против 0.7183 у DT).
+# - **Accuracy:** LR = 0.8101, DT = 0.7765 - обе выше baseline 0.62 (всегда предсказывать класс 0), но LR точнее на 3.4 п.п.
+# - **Precision:** LR = 0.7778, DT = 0.6986 - LR реже ошибается, когда предсказывает «выжил».
+# - **Recall:** DT = 0.7391, LR = 0.7101 - DT находит на 2.9 п.п. больше реально выживших, но ценой большего числа ложных срабатываний.
+# - **F1:** LR = 0.7424, DT = 0.7183 - баланс Precision и Recall лучше у LR, поэтому она выбрана как финальная модель.
+# - **ROC-AUC:** LR = 0.8433, DT = 0.8146 - обе заметно лучше случайного (0.5), LR уверенно лидирует.
+# - **Confusion matrix:** у DT выше Recall, значит меньше пропущенных выживших (FN), но больше ложноположительных (FP). Если приоритет - не пропустить выжившего, DT предпочтительнее; если важнее точность положительных предсказаний - LR.
+# - **Время обучения:** LR = 0.0112 с, DT = 0.0033 с - обе модели обучаются мгновенно, на 891 строке это не критично.
+
+# %% [markdown]
+# ## 8️⃣ Интерпретация результатов
+#
+# Коэффициенты Logistic Regression, Feature Importance Decision Tree, бизнес-инсайты по группам пассажиров.
+
+# %%
+# DataFrame с признаками и коэффициентами LR, сортировка по возрастанию
+coef_df = pd.DataFrame({
+    "Feature": feature_cols,
+    "Coefficient": models["LR"].coef_[0],
+}).sort_values("Coefficient", ascending=True)
+
+# Фигура 9×5
+plt.figure(figsize=(9, 5))
+# Цвет: зелёный для положительных, красный для отрицательных коэффициентов
+colors = ["#2ecc71" if c > 0 else "#e74c3c" for c in coef_df["Coefficient"]]
+# Горизонтальный barplot
+plt.barh(coef_df["Feature"], coef_df["Coefficient"], color=colors)
+# Вертикальная линия на 0
+plt.axvline(0, color="black", linewidth=0.8)
+# Заголовок
+plt.title("Коэффициенты Logistic Regression")
+# Подпись X
+plt.xlabel("Коэффициент (+ повышает шанс выжить, − понижает)")
+# Автокомпоновка
+plt.tight_layout()
+# Отображение
+plt.show()
+# Вывод отсортированных коэффициентов
+print(coef_df.sort_values("Coefficient", ascending=False).round(3))
+
+# %%
+# DataFrame важностей признаков DT
+imp = pd.DataFrame({
+    "Feature": feature_cols,
+    "Importance": models["DT"].feature_importances_,
+}).sort_values("Importance", ascending=True)
+
+# Фигура 9×5
+plt.figure(figsize=(9, 5))
+# Горизонтальный barplot
+plt.barh(imp["Feature"], imp["Importance"], color="steelblue")
+# Заголовок
+plt.title("Feature Importance — Decision Tree")
+# Подпись X
+plt.xlabel("Важность (сумма всех = 1)")
+# Автокомпоновка
+plt.tight_layout()
+# Отображение
+plt.show()
+# Вывод таблицы важностей
+print(imp.sort_values("Importance", ascending=False).round(3))
+
+# %%
+# Заголовок
+print("ВЫЖИВАЕМОСТЬ ПО ПОЛУ:")
+# Средняя выживаемость по полу
+print(train_df.groupby("Sex")["Survived"].mean().round(3))
+
+# Заголовок
+print("\nВЫЖИВАЕМОСТЬ ПО КЛАССУ:")
+# Средняя выживаемость по классам 1/2/3
+print(train_df.groupby("Pclass")["Survived"].mean().round(3))
+
+# Заголовок
+print("\nВЫЖИВАЕМОСТЬ ПО РАЗМЕРУ СЕМЬИ:")
+# Средняя выживаемость по размеру семьи
+print(train_df.groupby("Family_Size")["Survived"].mean().round(3))
+
+# Заголовок
+print("\nВЫЖИВАЕМОСТЬ ПО ПОРТУ:")
+# Средняя выживаемость по исходным C/Q/S
+print(train_df.groupby("Embarked_Original")["Survived"].mean().round(3))
+
+# Заголовок
+print("\nВЫЖИВАЕМОСТЬ ПО НАЛИЧИЮ КАБИНЫ:")
+# Средняя выживаемость по Has_Cabin
+print(train_df.groupby("Has_Cabin")["Survived"].mean().round(3))
+
+
+# %% [markdown]
+# ### 📝 Интерпретация
+#
+# **Коэффициенты Logistic Regression** (положительные повышают шанс выжить, отрицательные - понижают):
+#
+# | Признак | Коэффициент | Что значит |
+# |---|---|---|
+# | `Has_Cabin` | +0.355 | наличие кабины повышает шанс выжить |
+# | `Embarked_Q` | +0.082 | посадка в Queenstown чуть повышает шанс |
+# | `Fare` | +0.044 | дороже билет - выше шанс |
+# | `Parch` | -0.061 | больше родителей/детей - чуть ниже шанс |
+# | `Embarked_S` | -0.123 | Southampton понижает шанс относительно C |
+# | `Family_Size` | -0.219 | с ростом семьи шанс падает |
+# | `Is_Alone` | -0.268 | одиночки выживали реже |
+# | `SibSp` | -0.280 | больше братьев/сестёр - ниже шанс |
+# | `Age` | -0.556 | старше - ниже шанс |
+# | `Pclass` | -0.742 | выше номер класса (3) - ниже шанс |
+# | `Sex_Encoded` | -1.228 | **самый сильный предиктор**: male=1 резко понижает шанс |
+#
+# **Feature Importance Decision Tree** (сумма всех = 1):
+#
+# - `Sex_Encoded` - **0.543** (больше половины важности)
+# - `Pclass` - 0.135
+# - `Age` - 0.113
+# - `Fare` - 0.081
+# - `Has_Cabin` - 0.068
+# - `Family_Size` - 0.056
+# - `Parch`, `SibSp`, `Is_Alone`, `Embarked_Q`, `Embarked_S` - < 0.01 каждое
+#
+# **Бизнес-инсайты:**
+#
+# - **Пол:** женщины выживали **74.2%**, мужчины - **18.9%**. Разрыв в 4 раза - `Sex_Encoded` доминирует и в LR (-1.228), и в DT (важность 0.543).
+# - **Класс:** 1-й класс - **63.0%**, 2-й - **47.3%**, 3-й - **24.2%**. Чем выше класс, тем выше шанс; эффект сильнее, чем у пола, по модулю коэффициента LR (-0.742).
+# - **Семья:** одиночки - **30.4%**, семьи 2-4 человека - **55–72%**, семьи 5+ - **0-33%**. Оптимум - небольшая семья (2-4), что и отражено в `Family_Size` и `Is_Alone`.
+# - **Порт:** Cherbourg (C) - **55.4%**, Queenstown (Q) - **39.0%**, Southampton (S) - **33.9%**. Эффект частично объясняется составом классов: в C больше пассажиров 1-го класса.
+# - **Кабина:** без кабины - **30.0%**, с кабиной - **66.7%**. Наличие кабины коррелирует с 1-2 классом и отражает статус пассажира.
+#
+# **Общий вывод:** оба метода сходятся в том, что **пол и класс** - главные факторы выживания, а **возраст и наличие кабины** - второстепенные. Порт и размер семьи дают дополнительный сигнал, но слабее.
+
+# %% [markdown]
+# ## 9️⃣ Функция предсказания
+#
+# Функция `predict_passenger()` принимает данные о новом пассажире, прогоняет их через тот же препроцессинг, что и train/test, и возвращает предсказание от LR и DT с вероятностями. Ниже  5+ демонстрационных примеров.
+
+# %%
+# Функция принимает словарь с данными пассажира и возвращает предсказания LR и DT
+def predict_passenger(passenger: dict, verbose: bool = True):
+    """
+    passenger: dict с ключами Pclass, Sex, Age, SibSp, Parch, Fare, Embarked, Has_Cabin
+    Возвращает: dict {LR: (pred, proba), DT: (pred, proba)}
+    """
+    # 1. Копируем входные данные, чтобы не мутировать исходный словарь
+    p = passenger.copy()
+
+    # 2. Заполняем Age, если не передан: медиана по группе Pclass+Sex из train
+    if pd.isna(p.get("Age", np.nan)):
+        # Ключ группы — класс + пол
+        key = (p["Pclass"], p["Sex"])
+        # Берём медиану группы, если её нет — общую медиану train
+        p["Age"] = age_median_by_group.get(key, train_df["Age"].median())
+
+    # 3. Заполняем Embarked, если не передан: мода из train ('S')
+    if pd.isna(p.get("Embarked", np.nan)) or p.get("Embarked") is None:
+        p["Embarked"] = embarked_mode
+
+    # 4. Заполняем Fare, если не передан: медиана train
+    if pd.isna(p.get("Fare", np.nan)):
+        p["Fare"] = fare_median
+
+    # 5. Feature Engineering: Family_Size, Is_Alone
+    p["Family_Size"] = p["SibSp"] + p["Parch"] + 1
+    p["Is_Alone"] = int(p["Family_Size"] == 1)
+
+    # 6. Has_Cabin: 1 если кабина указана, иначе 0
+    p["Has_Cabin"] = int(p.get("Has_Cabin", 0))
+
+    # 7. Кодирование Sex через обученный LabelEncoder (female → 0, male → 1)
+    p["Sex_Encoded"] = int(le_sex.transform([p["Sex"]])[0])
+
+    # 8. One-Hot для Embarked (drop_first=True → базовая категория C)
+    p["Embarked_Q"] = int(p["Embarked"] == "Q")
+    p["Embarked_S"] = int(p["Embarked"] == "S")
+
+    #  9. Собираем вектор признаков в том же порядке, что feature_cols
+    X_new = pd.DataFrame([{
+        "Pclass": p["Pclass"],
+        "Sex_Encoded": p["Sex_Encoded"],
+        "Age": p["Age"],
+        "SibSp": p["SibSp"],
+        "Parch": p["Parch"],
+        "Fare": p["Fare"],
+        "Has_Cabin": p["Has_Cabin"],
+        "Family_Size": p["Family_Size"],
+        "Is_Alone": p["Is_Alone"],
+        "Embarked_Q": p["Embarked_Q"],
+        "Embarked_S": p["Embarked_S"],
+    }])
+
+    # 10. Предсказание LR: масштабируем тем же scaler
+    X_new_scaled = scaler.transform(X_new)
+    proba_lr = models["LR"].predict_proba(X_new_scaled)[0, 1]
+    pred_lr = int(proba_lr >= 0.5)
+
+    # 11. Предсказание DT: без масштабирования
+    proba_dt = models["DT"].predict_proba(X_new)[0, 1]
+    pred_dt = int(proba_dt >= 0.5)
+
+    # 12. Вывод, если verbose=True
+    if verbose:
+        print(f"Пассажир: Pclass={p['Pclass']}, Sex={p['Sex']}, Age={p['Age']:.0f}, "
+              f"Fare={p['Fare']:.1f}, Embarked={p['Embarked']}, Has_Cabin={p['Has_Cabin']}")
+        print(f"  LR: proba={proba_lr:.2%} → {'ВЫЖИВЕТ' if pred_lr else 'НЕ ВЫЖИВЕТ'}")
+        print(f"  DT: proba={proba_dt:.2%} → {'ВЫЖИВЕТ' if pred_dt else 'НЕ ВЫЖИВЕТ'}")
+        print()
+
+    # 13. Возвращаем результат в виде словаря
+    return {
+        "LR": {"pred": pred_lr, "proba": proba_lr},
+        "DT": {"pred": pred_dt, "proba": proba_dt},
+    }
+
+
+# %%
+# Пример 1: женщина 1-го класса, молодая, дорогой билет, есть кабина → высокий шанс
+print("=" * 60)
+print("ПРИМЕР 1: женщина, 1 класс, 25 лет, кабина есть")
+predict_passenger({
+    "Pclass": 1, "Sex": "female", "Age": 25, "SibSp": 0,
+    "Parch": 0, "Fare": 100.0, "Embarked": "C", "Has_Cabin": 1,
+})
+
+# Пример 2: мужчина 3-го класса, взрослый, дешёвый билет, без кабины → низкий шанс
+print("=" * 60)
+print("ПРИМЕР 2: мужчина, 3 класс, 30 лет, без кабины")
+predict_passenger({
+    "Pclass": 3, "Sex": "male", "Age": 30, "SibSp": 0,
+    "Parch": 0, "Fare": 8.0, "Embarked": "S", "Has_Cabin": 0,
+})
+
+# Пример 3: ребёнок 2-го класса с семьёй → средний/высокий шанс
+print("=" * 60)
+print("ПРИМЕР 3: ребёнок, 2 класс, 8 лет, семья 4")
+predict_passenger({
+    "Pclass": 2, "Sex": "female", "Age": 8, "SibSp": 1,
+    "Parch": 2, "Fare": 30.0, "Embarked": "S", "Has_Cabin": 0,
+})
+
+# Пример 4: мужчина 1-го класса с кабиной → средний шанс
+print("=" * 60)
+print("ПРИМЕР 4: мужчина, 1 класс, 45 лет, кабина есть")
+predict_passenger({
+    "Pclass": 1, "Sex": "male", "Age": 45, "SibSp": 1,
+    "Parch": 0, "Fare": 80.0, "Embarked": "C", "Has_Cabin": 1,
+})
+
+# Пример 5: пожилая женщина 3-го класса, едет одна → низкий/средний шанс
+print("=" * 60)
+print("ПРИМЕР 5: женщина, 3 класс, 65 лет, одна")
+predict_passenger({
+    "Pclass": 3, "Sex": "female", "Age": 65, "SibSp": 0,
+    "Parch": 0, "Fare": 7.5, "Embarked": "S", "Has_Cabin": 0,
+})
+
+# Пример 6: пассажир без указания Age и Embarked → проверка fallback'ов
+print("=" * 60)
+print("ПРИМЕР 6: мужчина, 2 класс, Age и Embarked не указаны (fallback)")
+predict_passenger({
+    "Pclass": 2, "Sex": "male", "Age": None, "SibSp": 0,
+    "Parch": 0, "Fare": 15.0, "Embarked": None, "Has_Cabin": 0,
+})
+
+# %% [markdown]
+# ### 📝 Наблюдения по предсказаниям
+#
+# - **Пример 1** (женщина, 1 класс, кабина): обе модели дают 96-100% - типичный «спасённый» профиль.
+# - **Пример 2** (мужчина, 3 класс, без кабины): 8-11% - модель верно улавливает «неблагоприятный» профиль.
+# - **Пример 3** (ребёнок в семье): 84-100% - возраст и `Family_Size=4` повышают шанс.
+# - **Пример 4** (взрослый мужчина с кабиной): ~51% - пограничный случай: `Has_Cabin=1` и `Pclass=1` компенсируют `Sex=male`, но неуверенно.
+# - **Пример 5** (пожилая женщина 3-го класса): 0-20% - возраст и класс перевешивают пол.
+# - **Пример 6** (без Age/Embarked): fallback'и сработали - медиана по группе для Age, мода `S` для Embarked.
+# - **LR vs DT:** LR даёт сглаженные вероятности (сигмоида), DT - резкие (0/1 в листьях), что ожидаемо.
+
+# %% [markdown]
+# ## 🔟 Сохранение модели
+#
+# Сохраняем обученные модели, scaler, LabelEncoder и метаданные в папку `models/`. Модели в `.pkl` через `joblib`, метаданные (список признаков, метрики, параметры) в `.json`.
+
+# %%
+# Импорт joblib для сохранения/загрузки моделей sklearn
+import joblib
+# Импорт json для сохранения метаданных в читаемом виде
+import json
+# Импорт Path для кроссплатформенной работы с путями
+from pathlib import Path
+
+# Создаём папку models/ в текущей директории (module-1-titanic), если её нет
+Path("models").mkdir(exist_ok=True)
+
+# %%
+# Сохраняем каждую обученную модель в models/<name>_model.pkl
+for name in ["LR", "DT"]:
+    # Формируем путь вида models/lr_model.pkl
+    path = f"models/{name.lower()}_model.pkl"
+    # joblib.dump сериализует объект модели в файл
+    joblib.dump(models[name], path)
+    
+# Сохраняем StandardScaler - нужен для инференса LR
+joblib.dump(scaler, "models/scaler.pkl")
+
+# Сохраняем LabelEncoder для Sex - нужен для кодирования новых данных
+joblib.dump(le_sex, "models/le_sex.pkl")
+
+
+# %%
+# Собираем метаданные в один словарь
+metadata = {
+    # Список признаков в том порядке, в котором их ждёт модель
+    "feature_cols": feature_cols,
+    # Имя лучшей модели по F1
+    "best_model": best_name,
+    # Метрики всех моделей на тестовой выборке
+    "metrics": {
+        name: {k: float(v) for k, v in r.items() if k not in ("y_pred", "y_proba")}
+        for name, r in results.items()
+    },
+    # Параметры моделей для воспроизведения
+    "params": {
+        "LR": {"penalty": "l2", "C": 1.0, "max_iter": 1000, "random_state": 42},
+        "DT": {"max_depth": 5, "min_samples_split": 5,
+               "min_samples_leaf": 2, "random_state": 42},
+    },
+    # Маппинг Sex из LabelEncoder для интерпретации
+    "sex_mapping": {str(k): int(v) for k, v in
+                    zip(le_sex.classes_, le_sex.transform(le_sex.classes_))},
+    # Медианы Age по группам Pclass+Sex для fallback при инференсе
+    "age_median_by_group": {
+        f"{k[0]}_{k[1]}": float(v) for k, v in age_median_by_group.items()
+    },
+    # Мода Embarked и медиана Fare для заполнения пропусков на инференсе
+    "embarked_mode": str(embarked_mode),
+    "fare_median": float(fare_median),
+    # Метаинформация
+    "random_state": 42,
+    "test_size": 0.2,
+    "n_train": int(len(X_train)),
+    "n_test": int(len(X_test)),
+}
+
+# Сохраняем словарь в models/metadata.json
+with open("models/metadata.json", "w", encoding="utf-8") as f:
+    # ensure_ascii=False кириллица читаемо, indent=2 — отступы
+    json.dump(metadata, f, ensure_ascii=False, indent=2)
+
+
+# %%
+# Список всех файлов в models/, кроме .gitkeep
+files = sorted(p.name for p in Path("models").glob("*") if p.name != ".gitkeep")
+
+
+# %%
+# Загружаем LR из .pkl
+lr_loaded = joblib.load("models/lr_model.pkl")
+# Загружаем scaler
+scaler_loaded = joblib.load("models/scaler.pkl")
+# Загружаем метаданные
+with open("models/metadata.json", "r", encoding="utf-8") as f:
+    meta_loaded = json.load(f)
+
+# Проверяем, что загруженная модель даёт те же предсказания
+X_check = scaler_loaded.transform(X_test)
+pred_loaded = lr_loaded.predict(X_check)
+# Сравниваем с предсказаниями исходной модели
+match = (pred_loaded == results["LR"]["y_pred"]).all()
+
+
+# %%
+# Импорт json и Path
+import json
+from pathlib import Path
+
+# Читаем существующий metadata.json
+with open("models/metadata.json", "r", encoding="utf-8") as f:
+    meta = json.load(f)
+
+# Сохраняем feature_cols.json только список признаков
+with open("models/feature_cols.json", "w", encoding="utf-8") as f:
+    json.dump(meta["feature_cols"], f, ensure_ascii=False, indent=2)
+
+
+# Сохраняем metrics.json только метрики по моделям
+with open("models/metrics.json", "w", encoding="utf-8") as f:
+    json.dump(meta["metrics"], f, ensure_ascii=False, indent=2)
+
+
+# %% [markdown]
+# ### 📝 Сохранённые артефакты
+#
+# | Файл | Что внутри | Зачем |
+# |---|---|---|
+# | `models/lr_model.pkl` | обученная Logistic Regression | инференс, лучшая модель по F1 |
+# | `models/dt_model.pkl` | обученная Decision Tree | инференс, альтернативная модель |
+# | `models/scaler.pkl` | StandardScaler | обязателен для LR |
+# | `models/le_sex.pkl` | LabelEncoder для Sex | кодирование новых данных |
+# | `models/metadata.json` | признаки, метрики, параметры | воспроизводимость |
+#
+# Загрузка проверена: предсказания сохранённой модели совпадают с исходными.
+
+# %% [markdown]
+# ## 1️⃣1️⃣ Загрузка модели из репозитория
+#
+# Скачиваем артефакты по raw-ссылке из GitHub и проверяем работоспособность: предсказания удалённой модели должны совпадать с локальной, инференс на новом пассажире - работать.
+
+# %%
+# requests - для скачивания файлов по URL
+import requests
+# io - для превращения байтов в файловый объект
+import io
+# joblib - для загрузки .pkl из байтового потока
+import joblib
+# json - для чтения JSON-метаданных
+import json
+# pandas - для сборки вектора признаков
+import pandas as pd
+
+# %%
+# Базовый URL к папке models/ в репозитории
+BASE_URL = "https://raw.githubusercontent.com/anton220998/ml-course-yarcheev/main/module-1-titanic/models"
+
+# Функция скачивает файл по URL и возвращает bytes
+def download_bytes(filename: str) -> bytes:
+    # Склеиваем полный URL
+    url = f"{BASE_URL}/{filename}"
+    # GET-запрос к raw-ссылке
+    r = requests.get(url)
+    # Проверяем, что ответ 200
+    r.raise_for_status()
+    # Возвращаем байты
+    return r.content
+
+# Скачиваем модель, scaler и метаданные
+lr_bytes = download_bytes("lr_model.pkl")
+scaler_bytes = download_bytes("scaler.pkl")
+metadata_bytes = download_bytes("metadata.json")
+
+
+# %%
+# Загружаем LR из байтов
+lr_remote = joblib.load(io.BytesIO(lr_bytes))
+# Загружаем scaler
+scaler_remote = joblib.load(io.BytesIO(scaler_bytes))
+# Загружаем метаданные
+metadata_remote = json.loads(metadata_bytes.decode("utf-8"))
+
+# %%
+# Масштабируем X_test скачанным scaler'ом
+X_check_remote = scaler_remote.transform(X_test)
+# Предсказания удалённой моделью
+pred_remote = lr_remote.predict(X_check_remote)
+# Предсказания локальной моделью - для сравнения
+pred_local = results["LR"]["y_pred"]
+
+# Сравниваем поэлементно
+match = (pred_remote == pred_local).all()
+
+# %% [markdown]
+# ### 📝 проверка: инференс на новом пассажире
+
+# %%
+# Данные нового пассажира
+new_passenger = {
+    "Pclass": 1, "Sex": "female", "Age": 25,
+    "SibSp": 0, "Parch": 0, "Fare": 100.0,
+    "Embarked": "C", "Has_Cabin": 1,
+}
+
+# Копия, чтобы не мутировать исходный словарь
+p = new_passenger.copy()
+# Family_Size и Is_Alone
+p["Family_Size"] = p["SibSp"] + p["Parch"] + 1
+p["Is_Alone"] = int(p["Family_Size"] == 1)
+# Sex_Encoded — из маппинга в metadata.json
+p["Sex_Encoded"] = metadata_remote["sex_mapping"][p["Sex"]]
+# One-Hot Embarked (базовая — C)
+p["Embarked_Q"] = int(p["Embarked"] == "Q")
+p["Embarked_S"] = int(p["Embarked"] == "S")
+
+# Вектор признаков в порядке metadata_remote["feature_cols"]
+row = {
+    "Pclass": p["Pclass"],
+    "Sex_Encoded": p["Sex_Encoded"],
+    "Age": p["Age"],
+    "SibSp": p["SibSp"],
+    "Parch": p["Parch"],
+    "Fare": p["Fare"],
+    "Has_Cabin": p["Has_Cabin"],
+    "Family_Size": p["Family_Size"],
+    "Is_Alone": p["Is_Alone"],
+    "Embarked_Q": p["Embarked_Q"],
+    "Embarked_S": p["Embarked_S"],
+}
+X_new = pd.DataFrame([row])[metadata_remote["feature_cols"]]
+
+# Масштабируем и предсказываем
+proba = lr_remote.predict_proba(scaler_remote.transform(X_new))[0, 1]
+pred = int(proba >= 0.5)
+
+# Вывод
+print(f"Пассажир: {new_passenger}")
+print(f"LR (удалённая модель): proba={proba:.2%} → {'ВЫЖИВЕТ' if pred else 'НЕ ВЫЖИВЕТ'}")
+
+
+# %% [markdown]
+# ### 📝 Проверка загрузки из репозитория
+#
+# - Скачаны 3 артефакта по raw-ссылке: `lr_model.pkl`, `scaler.pkl`, `metadata.json`.
+# - Десериализованы через `joblib.load(io.BytesIO(...))` и `json.loads(...)`.
+# - **Предсказания удалённой модели совпадают с локальной** на всём `X_test` - значит, модель в репозитории не «побилась» и работает идентично обученной.
+# - Инференс на новом пассажире работает: маппинг `Sex`, порядок признаков и статистики берутся из `metadata.json`.
+#
+# **Структура `models/` в репозитории:**
+#
+# models/
+# ├── lr_model.pkl
+# ├── dt_model.pkl
+# ├── scaler.pkl
+# ├── le_sex.pkl
+# ├── feature_cols.json
+# ├── metrics.json
+# └── metadata.json
+
+# %% [markdown]
+# ## 12 Выводы
+#
+# ### ✅ Что получилось
+#
+# - **Достигнутый ROC-AUC на тесте:** **0.8433** (LR), **0.8146** (DT) - обе модели заметно лучше случайного классификатора (0.5).
+# - **Лучшая модель: Logistic Regression**
+#   - Accuracy: **0.8101**
+#   - Precision: **0.7778**
+#   - Recall: **0.7101**
+#   - F1-score: **0.7424**
+#   - ROC-AUC: **0.8433**
+# - **Decision Tree (для сравнения):** Accuracy 0.7765, F1 0.7183, ROC-AUC 0.8146.
+# - **Время обучения:** LR - **0.0045 с**, DT - **0.0025 с**. Обе обучаются мгновенно на 891 строке.
+# - **Ключевые инсайты из EDA:**
+#   - **Пол — сильнейший предиктор:** женщины выживали в **74.2%** случаев, мужчины - **18.9%** (разрыв в 4 раза). В LR коэффициент `Sex_Encoded` = **-1.228**, в DT важность = **0.543**.
+#   - **Класс билета:** 1-й - **63.0%**, 2-й - **47.3%**, 3-й - **24.2%** выживших.
+#   - **Размер семьи:** одиночки - **30.4%**, семьи 2-4 человека - **55-72%**, большие семьи (5+) - **0-33%**.
+#   - **Наличие кабины:** без кабины - **30.0%**, с кабиной - **66.7%** (косвенный индикатор статуса).
+#
+# ### ⚠️ Трудности
+#
+# - **Пропуски в `Age` (~20%):** заполняли **медианой по группам `Pclass + Sex`** через `groupby().transform()`. Общая медиана исказила бы распределение - возраст сильно зависит от класса и пола. Статистики считали только на train, к test применяли с fallback на общую медиану.
+# - **Пропуски в `Cabin` (77%):** восстановить невозможно - удалили исходный столбец, но извлекли сигнал: `Has_Cabin` (флаг наличия) и `Deck` (первая буква). Сам факт наличия кабины повышает шанс выжить с 30% до 67%.
+# - **Дисбаланс классов (61.6% / 38.4%):** Accuracy обманчива - модель, всегда предсказывающая класс 0, даёт 61.6%. Поэтому ориентировались на **F1 и ROC-AUC**, а `train_test_split` делали со `stratify=y`, чтобы сохранить пропорции.
+# - **Переобучение дерева:** без ограничений DT вырастает до 891 листа и запоминает train. Решение - `max_depth=5`, `min_samples_split=5`, `min_samples_leaf=2`. Даже с этими ограничениями DT уступает LR по F1 (0.7183 против 0.7424).
+# - **`get_dummies` удаляет исходный столбец:** при повторном запуске ячейки без Restart kernel падало с `KeyError: Embarked`. Решение — сохранять `Embarked_Original` копией до кодирования и всегда делать `Kernel → Restart & Run All` перед прогоном.
+# - **Что не получилось:** не добавили `Title` из `Name`, не попробовали RF/GB, не сделали GridSearchCV из-за ограничений по времени. Потенциал роста ROC-AUC - до ~0.86–0.88.
+#
+# ### 🚀 Возможные улучшения
+#
+# 1. **Извлечь `Title` из `Name`** (`Mr`, `Mrs`, `Miss`, `Master`, `Dr`) - это даст информацию о социальном статусе и семейном положении. «Mrs» и «Miss» выживали чаще, «Mr» реже. Ожидаемый прирост Accuracy: +2-3%.
+# 2. **Добавить взаимодействия признаков** - `Pclass × Sex`, `Age × Pclass`, `Fare × Pclass`. Линейная модель не улавливает нелинейные связи, а взаимодействия помогут.
+# 3. **Применить SMOTE** (`imblearn.over_sampling`) для балансировки классов - синтетически достроить класс 1 до 50/50. Альтернатива `class_weight='balanced'` в LR.
+# 4. **Попробовать ансамбли** Random Forest, Gradient Boosting, XGBoost, LightGBM. На табличных данных они обычно дают +2-4% ROC-AUC по сравнению с LR/DT.
+# 5. **Подобрать гиперпараметры через `GridSearchCV`** или Optuna - вместо ручных `C=1.0`, `max_depth=5`. С кросс-валидацией (`StratifiedKFold`) это даст устойчивую оценку.
+# 6. **Логарифмирование `Fare`** через `np.log1p` - `skew=4.79`, логарифм снизит влияние выбросов (дорогие билеты 1-го класса).
+# 7. **Вынести `Age_Group_*` и `Deck` в `feature_cols`** - dummies созданы, но в модель не идут. Добавление может дать +1%.
+
+# %% [markdown]
+# ## 13 Источники
+#
+# 1. Géron, A. (2022). *Hands-On Machine Learning with Scikit-Learn, Keras, and TensorFlow* (3rd ed.). O'Reilly Media.
+# 2. McKinney, W. (2022). *Python for Data Analysis* (3rd ed.). O'Reilly Media.
+# 3. Kaggle. Titanic - Machine Learning from Disaster. https://www.kaggle.com/c/titanic
+# 4. Scikit-learn Documentation. https://scikit-learn.org/stable/
+# 5. Pandas Documentation. https://pandas.pydata.org/docs/
+# 6. Seaborn Documentation. https://seaborn.pydata.org/
+# 7. Matplotlib Documentation. https://matplotlib.org/stable/
+
+# %% [markdown]
+# ##1️⃣4️⃣ Приложение
+#
+# ### Зависимости
+#
+# `module-1-titanic/requirements.txt`:
+#
+# ```txt
+# numpy==2.4.6
+# pandas==3.0.3
+# matplotlib==3.11.0
+# seaborn==0.13.2
+# scikit-learn==1.9.0
+# joblib==1.5.3
+# requests==2.34.2
+#
+# ### Полный код ноутбука
+#
+
+# %%
